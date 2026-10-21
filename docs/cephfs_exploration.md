@@ -41,7 +41,7 @@ findmnt /mnt/cephfs-test
 
 The mount was reported as `fuse.ceph-fuse`, confirming that the client mounted CephFS successfully.
 
-![CephFS mounted using FUSE](./screenshots/cephfs_mount.png)
+![CephFS Mount](cephfs_mount.png)
 
 ## Functional Experiments
 
@@ -59,7 +59,7 @@ cat /mnt/cephfs-test/octofs-test/test.txt
 
 The read returned `Hello from OctoFS!`. After appending, the read returned both the original line and `Second write operation.`.
 
-![Successful write, read, and append tests](./screenshots/cephfs_read_write.png)
+![CephFS Read and Write Tests](cephfs_read_write.png)
 
 In a separate run, the following additional operations succeeded:
 
@@ -78,7 +78,7 @@ The single 10 MiB `dd` write reported **0.062 seconds (169 MB/s)**. This is one 
 
 After the experiments, the cluster showed one active MDS, one OSD marked `up` and `in`, and 144 placement groups in `active+clean` state. The CephFS volume was reported as healthy.
 
-![Ceph cluster, MDS, and OSD status](./screenshots/cephfs_results.png)
+![CephFS Cluster Status](cephfs_results.png)
 
 The overall cluster status was `HEALTH_WARN` because the monitor had low available disk space, the two pools had no replicas configured, and the cluster had only one OSD while the default pool size was two. These warnings reflect the constrained lab setup. **The experiment does not demonstrate replication, failover, high availability, multi-client consistency, or concurrent performance.**
 
