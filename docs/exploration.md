@@ -1,5 +1,10 @@
 # Exploration Report
 
+## Additional Exploration and Analysis
+
+- [GlusterFS Exploration](glusterfs_exploration.md)
+- [Comparative Analysis of NFS, SMB, and GlusterFS](exploration_analysis.md)
+
 ## NFS
 
 We can use the following repo to demonstrate NFS [anyvm-org/nfsd](https://github.com/anyvm-org/nfsd). This project allows you to host a simple NFS filesystem (it supports NFSv3 and NFSv4.0/4.1/4.2). We can then **mount** it to get "network attached" storage over localhost.
