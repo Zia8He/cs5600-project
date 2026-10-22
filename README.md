@@ -36,11 +36,12 @@ The research proposal describes the project scope, system design, research exten
 
 ### 3. Preliminary Exploration
 
-We examined three existing network and distributed file systems:
+We examined four existing network and distributed file systems:
 
 - [NFS and SMB Exploration](docs/exploration.md)
 - [GlusterFS Exploration](docs/glusterfs_exploration.md)
 - [Comparative Analysis](docs/exploration_analysis.md)
+- [CephFS Exploration](docs/cephfs_exploration.md)
 
 ### 4. System Architecture
 
