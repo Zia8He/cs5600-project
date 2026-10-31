@@ -11,6 +11,9 @@ Overall, AI helped improve my development efficiency, but this sprint reinforced
 
 ### Tyler Grozenski
 
+For this sprint I used AI tools such as Claude primarily to quickly and efficiently discuss concepts found in the papers, blogs, and source code I reviewed. I found it particularly useful to discuss concepts while reading in an attempt to connect the information with my preexisting knowledge. Being able to ask questions and attempt to explain things in my own words helped me feel as though I was comprehending more. It was also very helpful to point to the most important parts of the text to understand.
+
+I was careful not to use AI as a replacement for my own thinking or to write my summaries for me. This would be a lot faster, but the point of this assignment was to spend time in these texts to understand more of the state of the art for our chosen topic. AI did not always help, however. There were times that I found it was focusing too much on things that weren't as relevant to our research question. Because LLMs have a limited context window I found that they would sometimes get distracted or focus on the wrong things. It was important that I was there to steer the LLM to stay on track and stay within the scope of this project.
 
 ### Xinyi Jiang
 
