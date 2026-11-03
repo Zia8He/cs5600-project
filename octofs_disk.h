@@ -27,6 +27,7 @@
 #define MAX_FILENAME       255
 #define DIRECT_BLOCKS      12
 #define ROOT_INODE         1   /* inode 0 is reserved / unused */
+#define ROOT_GEN           1   /* initial generation for root inode */
 
 /* ---- mkfs layout formulas -------------------------------------- */
 /*
