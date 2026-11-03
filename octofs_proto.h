@@ -45,6 +45,8 @@ enum octofs_status {
     OCTOFS_ENOSPACE  = 3,     /* no free blocks or inodes              */
     OCTOFS_EINVAL    = 4,     /* bad argument (offset, length, etc.)   */
     OCTOFS_ESTALE    = 5,     /* file handle generation mismatch       */
+    OCTOFS_ENOTDIR   = 6,     /* expected a directory, got a file       */
+    OCTOFS_EISDIR    = 7,     /* expected a file, got a directory       */
 };
 
 /* ---------------- Message limits -------------------------------- */
