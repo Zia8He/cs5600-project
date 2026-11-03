@@ -2,6 +2,7 @@
 #define OCTOFS_PROTO_H
 
 #include <stdint.h>
+#include "octofs_disk.h"
 
 /*
  * OctoFS Wire Protocol
@@ -45,6 +46,10 @@ enum octofs_status {
     OCTOFS_EINVAL    = 4,     /* bad argument (offset, length, etc.)   */
     OCTOFS_ESTALE    = 5,     /* file handle generation mismatch       */
 };
+
+/* ---------------- Message limits -------------------------------- */
+ 
+#define OCTOFS_MAX_PAYLOAD  (BLOCK_SIZE + 256)
 
 /* ---------------- Message headers ------------------------------- */
 
