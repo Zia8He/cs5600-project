@@ -28,6 +28,18 @@
 #define DIRECT_BLOCKS      12
 #define ROOT_INODE         1   /* inode 0 is reserved / unused */
 
+/* ---- mkfs layout formulas -------------------------------------- */
+/*
+ * Given N = total_blocks:
+ *   total_inodes  = N / 4
+ *   bitmap_blocks = ceil(N / (BLOCK_SIZE * 8))
+ *   inode_blocks  = ceil(total_inodes / INODES_PER_BLOCK)
+ *
+ * The root directory (inode 1) gets one pre-allocated data block
+ * containing "." and ".." entries.
+ */
+#define DIV_CEIL(a, b) (((a) + (b) - 1) / (b))
+
 /* ---------------- Superblock (fits in one block) ---------------- */
 
 struct octofs_super {
@@ -47,26 +59,37 @@ struct octofs_super {
 };
 
 /* ---------------- Inode (128 bytes) ----------------------------- */
+/*
+ * Fields are ordered by size (8-byte, then 4-byte, then 2-byte) to
+ * avoid implicit alignment padding inserted by the compiler.
+ */
 
 #define INODE_FREE  0
 #define INODE_FILE  1
 #define INODE_DIR   2
 
 struct octofs_inode {
-    uint16_t type;            /* INODE_FREE / INODE_FILE / INODE_DIR */
-    uint16_t permissions;     /* rwxrwxrwx as a 9-bit mask           */
-    uint32_t link_count;
-    uint32_t generation;      /* bumped on reuse; part of fhandle    */
-    uint32_t uid;
-    uint32_t gid;
+    /* 8-byte fields first */
     uint64_t size;            /* file size in bytes                  */
     int64_t  atime;           /* access time   (unix timestamp)      */
     int64_t  mtime;           /* modify time                         */
     int64_t  ctime;           /* change time                         */
+    /* 4-byte fields */
     uint32_t direct[DIRECT_BLOCKS];  /* direct block pointers        */
     uint32_t indirect;        /* single-indirect block pointer       */
-    uint8_t  pad[24];         /* pad to 128 bytes                    */
+    uint32_t link_count;
+    uint32_t generation;      /* bumped on reuse; part of fhandle    */
+    uint32_t uid;
+    uint32_t gid;
+    /* 2-byte fields */
+    uint16_t type;            /* INODE_FREE / INODE_FILE / INODE_DIR */
+    uint16_t permissions;     /* rwxrwxrwx as a 9-bit mask           */
+    /* explicit pad to exactly INODE_SIZE */
+    uint8_t  pad[24];
 };
+
+_Static_assert(sizeof(struct octofs_inode) == INODE_SIZE,
+               "octofs_inode must be exactly 128 bytes");
 
 /* ---------------- Directory entry ------------------------------- */
 /*
