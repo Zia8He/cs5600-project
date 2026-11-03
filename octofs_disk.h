@@ -105,4 +105,7 @@ struct octofs_dirent {
     char     name[MAX_FILENAME + 1];  /* NUL-terminated              */
 };
 
+_Static_assert(sizeof(struct octofs_dirent) == DIRENT_SIZE,
+               "octofs_dirent must be exactly 264 bytes");
+
 #endif /* OCTOFS_DISK_H */
