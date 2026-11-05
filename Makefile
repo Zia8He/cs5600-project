@@ -1,13 +1,19 @@
 CC      = gcc
-CFLAGS  = -Wall -Wextra -std=c11 -Isrc
+CFLAGS  = -Wall -Wextra - Werror -std=c11 -Isrc
 
-SRCS = src/mkfs.c src/fs.c src/server.c
+SRCS = src/main.c src/mkfs.c src/server.c src/fs.c src/coordinator.c
 OBJS = $(SRCS:.c=.o)
+TARGET = octofs
 
-all: $(OBJS)
+.PHONY: all clean
+
+all: $(TARGET)
+
+$(TARGET): $(OBJS)
+	$(CC) $(LDFLAGS) -o $@ $^
 
 %.o: %.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
 clean:
-	rm -f $(OBJS)
+	rm -f $(OBJS) $(TARGET)
