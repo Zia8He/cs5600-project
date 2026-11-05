@@ -84,9 +84,9 @@ Scope items 1–5 from the Sprint 1 proposal stand. Items 6 and 7 below are adde
 
 **Category:** Academic Paper (Classic/Foundational)
 
-**Summary:** 2–3 sentences on what this source covers.
+**Summary:** This paper describes the design and implementation of the Sun Network File System (NFS), which allows clients to access remote files through a common interface. It explains how a stateless server architecture and remote procedure calls simplify file sharing and recovery after server failures.
 
-**Relevance:** 2–3 sentences on how this connects to YOUR project and research extension specifically.
+**Relevance:** NFS provides a useful reference for designing OctoFS's client-server protocol and file operations. Its approach to stateless requests and retransmission also helps us understand why duplicate requests must be handled carefully when a worker crashes during a WRITE operation.
 
 ### [2] A. D. Birrell and B. J. Nelson, "Implementing Remote Procedure Calls," ACM Transactions on Computer Systems, Vol. 2, No. 1, February 1984, pp. 39–59. [Link](https://dl.acm.org/doi/pdf/10.1145/2080.357392)
 
@@ -108,9 +108,9 @@ Scope items 1–5 from the Sprint 1 proposal stand. Items 6 and 7 below are adde
 
 **Category:** Academic Paper (Contemporary)
 
-**Summary:** 2–3 sentences on what this source covers.
+**Summary:** This paper introduces Octopus, a distributed file system that uses RDMA and persistent memory to improve data access performance. Its architecture allows clients to access remote storage efficiently while reducing communication and software overhead.
 
-**Relevance:** 2–3 sentences on how this connects to YOUR project and research extension specifically.
+**Relevance:** Although Octopus and OctoFS share an octopus-inspired name, they focus on different architectural goals. Octopus emphasizes efficient remote data access, while our project explores independent worker processes, fault isolation, and recovery time. This comparison helps clarify the specific contribution of our research extension.
 
 ### [5] T. E. Anderson, M. Canini, J. Kim, D. Kostić, Y. Kwon, S. Peter, W. Reda, H. N. Schuh, and E. Witchel, "Assise: Performance and Availability via Client-local NVM in a Distributed File System," 14th USENIX Symposium on Operating Systems Design and Implementation (OSDI '20), November 2020, pp. 1011–1027. [Link](https://www.usenix.org/conference/osdi20/presentation/anderson)
 
@@ -136,9 +136,9 @@ Scope items 1–5 from the Sprint 1 proposal stand. Items 6 and 7 below are adde
 
 **Category:** Book
 
-**Summary:** 2–3 sentences on what this source covers.
+**Summary:** This book explains the internal design of FreeBSD, including filesystem organization, storage management, and network filesystem implementation. The chapters on the Fast Filesystem and Network Filesystem describe how operating systems manage disk blocks, metadata, and remote file access.
 
-**Relevance:** 2–3 sentences on how this connects to YOUR project and research extension specifically.
+**Relevance:** This reference is especially useful for my mkfs implementation in OctoFS, where I need to initialize the superblock, block bitmap, inode table, and root directory. It also provides background for understanding how our simplified disk layout relates to filesystem designs used in real operating systems.
 
 ---
 
@@ -188,6 +188,6 @@ Scope items 1–5 from the Sprint 1 proposal stand. Items 6 and 7 below are adde
 
 **Category:** Source Code
 
-**Summary:** 2–3 sentences on what this source covers.
+**Summary:** The GlusterFS DHT implementation uses layout information and hashing to determine how files are distributed across storage subvolumes. The dht_layout_search() function helps identify the appropriate layout entry for a hash value, while the hash computation code supports consistent file placement.
 
-**Relevance:** 2–3 sentences on how this connects to YOUR project and research extension specifically.
+**Relevance:** This source connects to our earlier GlusterFS exploration and provides an example of how a distributed filesystem organizes file placement across multiple components. Although OctoFS uses a simpler disk image and worker architecture, studying GlusterFS helps us think about metadata organization, request routing, and the tradeoffs involved in distributing filesystem responsibilities.
