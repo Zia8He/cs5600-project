@@ -80,6 +80,15 @@ int octofs_recv_request(int sock_fd, struct octofs_req_hdr *hdr,
 int octofs_send_response(int sock_fd, const struct octofs_resp_hdr *hdr,
                          const void *payload, size_t payload_len);
 
+/*
+ * Dispatch a decoded request to the matching operation
+ * (LOOKUP/READ/WRITE/STAT) and fill in the response header/payload.
+ * Returns 0 on success, -1 on error.
+ */
+int octofs_dispatch(int img_fd, const struct octofs_req_hdr *req,
+                    const void *req_payload, struct octofs_resp_hdr *resp,
+                    void *resp_payload, size_t resp_payload_size);
+
 /* ---- coordinator / workers ------------------------------------- */
 
 /*
