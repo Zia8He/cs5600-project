@@ -1,5 +1,5 @@
 CC      = gcc
-CFLAGS  = -Wall -Wextra - Werror -std=c11 -Isrc
+CFLAGS  = -Wall -Wextra -Werror -std=c11 -Isrc
 
 SRCS = src/main.c src/mkfs.c src/server.c src/fs.c src/coordinator.c
 OBJS = $(SRCS:.c=.o)
