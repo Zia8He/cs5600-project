@@ -1,54 +1,89 @@
-# Project G.8: Concurrent File Server
+# Project G.8: Concurrent File Server (OctoFS)
 
-## Project Overview
+**OctoFS** is a concurrent file server developed for CS5600 Computer Systems at Northeastern University. It explores an octopus-inspired fault-isolation architecture: a coordinator process supervises independent worker processes, so a crash in one worker is contained and recovered without stopping the others.
 
-**OctoFS** is a concurrent file server developed for CS5600 Computer Systems at Northeastern University.
+## Implementation Language
 
-The project explores an octopus-inspired fault-isolation architecture designed to improve system reliability, availability, and recovery performance under concurrent workloads.
+**C (C11).** This choice is final for the rest of the project. C matches OSTEP and most reference implementations we studied, and gives us direct access to `fork()`, signals, and sockets, which our process-based worker design depends on.
+
+## Build
+
+Requirements: Linux, `gcc`, `make`.
+
+```bash
+make          # builds ./octofs from src/
+make clean    # removes object files and the binary
+```
+
+The build uses `-Wall -Wextra -Werror -std=c11`, so any warning fails the build.
+
+## Run
+
+Create a disk image (refuses to overwrite an existing file):
+
+```bash
+./octofs mkfs disk.img 1024          # 1024 blocks x 4096 bytes = 4 MB image
+```
+
+Start the server with a coordinator and N worker processes (max 16):
+
+```bash
+./octofs server disk.img 9000 4      # image, port, number of workers
+```
+
+Stop it cleanly from another terminal:
+
+```bash
+kill <coordinator_pid>               # SIGTERM: coordinator stops all workers, then exits
+```
+
+To see crash recovery, kill one worker with `kill -9 <worker_pid>`; the coordinator logs the exit and respawns that worker.
+
+## Sprint 2 Status (Skeleton)
+
+| Component | File | Owner | Status |
+|---|---|---|---|
+| On-disk format, protocol, shared API | `src/octofs_disk.h`, `src/octofs_proto.h`, `src/octofs.h` | Team (reviewed via PR) | Defined |
+| Entry point / CLI parsing | `src/main.c` | Zijuan | Working |
+| Disk image creation | `src/mkfs.c` | Xinyi | Working: superblock, block bitmap, inode table, root directory |
+| Coordinator and workers | `src/coordinator.c` | Zijuan | Working: forks workers, respawns on crash (SIGCHLD), crash-loop guard, clean shutdown on SIGTERM |
+| Sockets and request dispatch | `src/server.c` | Tyler | Socket and dispatch functions written; not yet wired into the coordinator |
+| LOOKUP / READ / WRITE / STAT | `src/fs.c` | Tyler | Stubs returning `OCTOFS_EINVAL` |
+
+Sprint 3 will connect the network path to the workers, implement the four operations, and add the duplicate reply cache and heartbeat detection.
 
 ## Research Objectives
 
-Our research investigates whether independent worker isolation can improve fault recovery compared to a traditional shared worker-pool architecture.
+We compare a centralized thread-pool baseline against the octopus architecture under identical workloads, measuring:
 
-We plan to evaluate the system using the following metrics:
+- **Mean Time to Recovery (MTTR):** time from a worker crash until the client request stream resumes.
+- **P99 Latency:** 99th percentile response time, measured with and without faults.
+- **Throughput:** requests per second before, during, and after a fault.
 
-- **Mean Time to Recovery (MTTR):** Time required to recover from worker failures.
-- **P99 Latency:** The 99th percentile of request response times.
-- **Throughput:** Number of requests processed per second.
+The refined hypothesis and the reasoning behind it are in the Research Extension Update at the top of [docs/bibliography.md](docs/bibliography.md).
+
+## Open-Source Code and AI Tools
+
+No third-party open-source code is included in this repository. Design ideas drawn from existing systems (NFS, the Linux `nfsd` duplicate reply cache, GlusterFS) are cited in the bibliography.
+
+We used AI assistants (Claude, ChatGPT) for explaining concepts, verifying citations, drafting and reviewing code. All AI-assisted code was reviewed and tested by the team before merging. Individual reflections are in [docs/ai-reflections.md](docs/ai-reflections.md).
 
 ## Contribution Tracker
 
-The team uses a shared Excel sheet to track individual tasks, responsibilities, and time contributions.
-
 [Contribution Tracker](https://northeastern-my.sharepoint.com/:x:/g/personal/grozenski_t_northeastern_edu/IQCC9JdYwMhySKi1MOg5RQxtASTgkifV4PXfncC85jjCeTw?e=E3EcTU)
 
-## Sprint 1 Deliverables
+## Deliverables
 
-### 1. Team Bio
+**Sprint 2**
 
-Team member backgrounds, responsibilities, individual project goals, and learning objectives.
+- [Annotated Bibliography and Research Extension Update](docs/bibliography.md)
+- [AI Reflection Log](docs/ai-reflections.md)
+- Updated UML sequence diagrams: [Normal READ](docs/uml_normal_read_flow.png), [Worker crash recovery](docs/uml_worker_crash_recovery.png), [WRITE crash with reply-cache hit](docs/uml_write_crash_cache_hit.png)
+- Skeleton code in `src/`
 
-*Team Bio PDF to be added to the docs directory.*
+**Sprint 1**
 
-### 2. Executive Summary & Research Proposal
-
-The research proposal describes the project scope, system design, research extension, hypothesis, and evaluation metrics.
-
-### 3. Preliminary Exploration
-
-We examined four existing network and distributed file systems:
-
-- [NFS and SMB Exploration](docs/exploration.md)
-- [GlusterFS Exploration](docs/glusterfs_exploration.md)
-- [Comparative Analysis](docs/exploration_analysis.md)
-- [CephFS Exploration](docs/cephfs_exploration.md)
-
-### 4. System Architecture
-
-Three UML Sequence Diagrams illustrate the critical execution paths of our proposed concurrent file server:
-
-- READ Workflow
-- WRITE Workflow
-- Fault Recovery Workflow
-
-These diagrams document request processing, concurrency, and fault recovery.
+- Team Bio: team member backgrounds, responsibilities, individual project goals, and learning objectives
+- Executive Summary & Research Proposal (PDF)
+- Exploration: [NFS and SMB](docs/exploration.md), [GlusterFS](docs/glusterfs_exploration.md), [CephFS](docs/cephfs_exploration.md), [Comparative Analysis](docs/exploration_analysis.md)
+- UML sequence diagrams: READ, WRITE, Fault Recovery
