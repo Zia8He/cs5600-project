@@ -132,7 +132,7 @@ Scope items 1–5 from the Sprint 1 proposal stand. Items 6 and 7 below are adde
 
 **Relevance:** This source is relevant because it goes over several of the things needed to program this project. Since our research question involves isolating worker nodes server side, one way of achieving this would be to isolate worker nodes into their own processes. The chapters on socket programming and linux file systems will also be useful as a reference when developing our project.
 
-### [7] M. K. McKusick, G. V. Neville-Neil, and R. N. M. Watson, The Design and Implementation of the FreeBSD Operating System, 2nd edition, Addison-Wesley Professional, September 2014. Chapter 9 (The Fast Filesystem, pp. 431–522) and Chapter 11 (The Network Filesystem, pp. 551–592). ISBN 978-0-321-96897-5. [Link](https://learning.oreilly.com/library/view/design-and-implementation/0201702452/frontm.html)
+### [7] M. K. McKusick, G. V. Neville-Neil, and R. N. M. Watson, The Design and Implementation of the FreeBSD Operating System, 2nd edition, Addison-Wesley Professional, September 2014. Chapter 9 (The Fast Filesystem, pp. 431–522) and Chapter 11 (The Network Filesystem, pp. 551–592). ISBN 978-0-321-96897-5. [Link](https://www.oreilly.com/library/view/design-and-implementation/9780133761825/)
 
 **Category:** Book
 
