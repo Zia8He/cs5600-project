@@ -17,8 +17,6 @@ I was careful not to use AI as a replacement for my own thinking or to write my 
 
 ### Xinyi Jiang
 
-### Xinyi Jiang — AI Reflection
-
 I completed my assigned work independently and mainly used AI (like GPT and Claude) as a reference and review tool. When I encountered concepts or technical details that I was unsure about, I consulted both AI tools and course textbooks to improve my understanding and confirm my approach.
 
 Rather than relying on AI to generate solutions, I worked through the tasks myself and used AI to clarify questions, explain unfamiliar concepts, and check my work for potential mistakes. I also asked AI to review my completed work and provide feedback on possible errors or areas for improvement.
