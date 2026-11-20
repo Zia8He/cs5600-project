@@ -34,6 +34,7 @@ enum octofs_op {
     OCTOFS_READ   = 2,
     OCTOFS_WRITE  = 3,
     OCTOFS_STAT   = 4,
+    OCTOFS_CREATE = 5,
 };
 
 /* ---------------- Error codes ----------------------------------- */
@@ -79,6 +80,15 @@ struct octofs_lookup_req {
 
 struct octofs_lookup_resp {
     fhandle_t fh;             /* handle of the found file/dir         */
+};
+
+/* CREATE request: fixed header followed by name_len filename bytes. */
+struct octofs_create_req {
+    fhandle_t dir;
+    uint32_t name_len;
+};
+struct octofs_create_resp {
+    fhandle_t fh;
 };
 
 /* ---------------- READ ------------------------------------------ */

@@ -48,6 +48,9 @@ int octofs_write(int img_fd, const fhandle_t *fh,
                  uint64_t offset, const void *buf, uint32_t length,
                  uint32_t *bytes_written);
 
+int octofs_create(int img_fd, const fhandle_t *dir,
+                  const char *name, size_t name_len, fhandle_t *out);
+
 int octofs_stat(int img_fd, const fhandle_t *fh,
                 struct octofs_stat_resp *out);
 

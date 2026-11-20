@@ -84,8 +84,42 @@ int octofs_dispatch(int img_fd, const struct octofs_req_hdr *req, const void *re
   resp->payload_len = 0;
 
   switch (req->op) {
-  case OCTOFS_LOOKUP: {
-      const struct octofs_lookup_req *l = req_payload;
+        case OCTOFS_CREATE: {
+        if (!req_payload || req->payload_len < sizeof(struct octofs_create_req) ||
+            resp_payload_size < sizeof(struct octofs_create_resp)) {
+            resp->status = OCTOFS_EINVAL;
+            break;
+        }
+        struct octofs_create_req c;
+        memcpy(&c, req_payload, sizeof(c));
+        if (c.name_len == 0 || c.name_len > MAX_FILENAME ||
+            c.name_len != req->payload_len - sizeof(c)) {
+            resp->status = OCTOFS_EINVAL;
+            break;
+        }
+        struct octofs_create_resp result = {0};
+        const char *name = (const char *)req_payload + sizeof(c);
+        resp->status = octofs_create(img_fd, &c.dir, name, c.name_len, &result.fh);
+        if (resp->status == OCTOFS_OK) {
+            memcpy(resp_payload, &result, sizeof(result));
+            resp->payload_len = sizeof(result);
+        }
+        break;
+    }
+    case OCTOFS_LOOKUP: {
+        if (!req_payload || req->payload_len < sizeof(struct octofs_lookup_req) ||
+            resp_payload_size < sizeof(fhandle_t)) {
+            resp->status = OCTOFS_EINVAL;
+            break;
+        }
+        struct octofs_lookup_req check;
+        memcpy(&check, req_payload, sizeof(check));
+        if (check.name_len == 0 || check.name_len > MAX_FILENAME ||
+            check.name_len != req->payload_len - sizeof(check)) {
+            resp->status = OCTOFS_EINVAL;
+            break;
+        }
+        const struct octofs_lookup_req *l = req_payload;
       const char *name = (const char *)l + sizeof(*l);
       fhandle_t out = {0};
 
@@ -98,6 +132,16 @@ int octofs_dispatch(int img_fd, const struct octofs_req_hdr *req, const void *re
       break;
     }
     case OCTOFS_READ: {
+        if (!req_payload || req->payload_len != sizeof(struct octofs_read_req)) {
+            resp->status = OCTOFS_EINVAL;
+            break;
+        }
+        struct octofs_read_req check;
+        memcpy(&check, req_payload, sizeof(check));
+        if (check.length > resp_payload_size) {
+            resp->status = OCTOFS_EINVAL;
+            break;
+        }
         const struct octofs_read_req *r = req_payload;
         uint32_t bytes_read = 0;
 
@@ -107,6 +151,18 @@ int octofs_dispatch(int img_fd, const struct octofs_req_hdr *req, const void *re
         break;
     }
     case OCTOFS_WRITE: {
+        if (!req_payload || req->payload_len < sizeof(struct octofs_write_req) ||
+            resp_payload_size < sizeof(struct octofs_write_resp)) {
+            resp->status = OCTOFS_EINVAL;
+            break;
+        }
+        struct octofs_write_req check;
+        memcpy(&check, req_payload, sizeof(check));
+        if (check.length > OCTOFS_MAX_PAYLOAD - sizeof(check) ||
+            check.length != req->payload_len - sizeof(check)) {
+            resp->status = OCTOFS_EINVAL;
+            break;
+        }
         const struct octofs_write_req *w = req_payload;
         const void *data = (const char *)w + sizeof(*w);
         struct octofs_write_resp out = {0};
@@ -120,6 +176,11 @@ int octofs_dispatch(int img_fd, const struct octofs_req_hdr *req, const void *re
         break;
     }
     case OCTOFS_STAT: {
+        if (!req_payload || req->payload_len != sizeof(struct octofs_stat_req) ||
+            resp_payload_size < sizeof(struct octofs_stat_resp)) {
+            resp->status = OCTOFS_EINVAL;
+            break;
+        }
         const struct octofs_stat_req *s = req_payload;
         struct octofs_stat_resp out = {0};
 
