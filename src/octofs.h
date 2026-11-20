@@ -106,4 +106,15 @@ int octofs_dispatch(int img_fd, const struct octofs_req_hdr *req,
 int octofs_coordinator_run(const char *img_path, uint16_t port,
                            int num_workers);
 
+/* ---- thread-pool baseline server ------------------------------- */
+
+/*
+ * Run the thread-pool baseline server: open the image, listen on
+ * 'port', and serve clients from a pool of 'num_threads' worker
+ * threads that all block on accept().  Does not return under normal
+ * operation; returns -1 on startup error.
+ */
+int octofs_baseline_run(const char *img_path, uint16_t port,
+                        int num_threads);
+
 #endif /* OCTOFS_H */

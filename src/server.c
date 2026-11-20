@@ -89,6 +89,13 @@ int octofs_dispatch(int img_fd, const struct octofs_req_hdr *req, const void *re
       const char *name = (const char *)l + sizeof(*l);
       fhandle_t out = {0};
 
+      if (req->payload_len < sizeof(*l) ||
+          l->name_len > MAX_FILENAME ||
+          sizeof(*l) + l->name_len != req->payload_len) {
+          resp->status = OCTOFS_EINVAL;
+          break;
+      }
+
       resp->status = octofs_lookup(img_fd, &l->dir, name, l->name_len, &out);
       if (resp->status == OCTOFS_OK &&
           resp_payload_size >= sizeof(out)) {
@@ -101,6 +108,11 @@ int octofs_dispatch(int img_fd, const struct octofs_req_hdr *req, const void *re
         const struct octofs_read_req *r = req_payload;
         uint32_t bytes_read = 0;
 
+        if (req->payload_len < sizeof(*r) || r->length > resp_payload_size) {
+            resp->status = OCTOFS_EINVAL;
+            break;
+        }
+
         resp->status = octofs_read(img_fd, &r->fh, r->offset,
                                    resp_payload, r->length, &bytes_read);
         resp->payload_len = bytes_read;
@@ -110,6 +122,12 @@ int octofs_dispatch(int img_fd, const struct octofs_req_hdr *req, const void *re
         const struct octofs_write_req *w = req_payload;
         const void *data = (const char *)w + sizeof(*w);
         struct octofs_write_resp out = {0};
+
+        if (req->payload_len < sizeof(*w) ||
+            sizeof(*w) + w->length != req->payload_len) {
+            resp->status = OCTOFS_EINVAL;
+            break;
+        }
 
         resp->status = octofs_write(img_fd, &w->fh, w->offset, data,
                                     w->length, &out.bytes_written);
@@ -122,6 +140,11 @@ int octofs_dispatch(int img_fd, const struct octofs_req_hdr *req, const void *re
     case OCTOFS_STAT: {
         const struct octofs_stat_req *s = req_payload;
         struct octofs_stat_resp out = {0};
+
+        if (req->payload_len < sizeof(*s)) {
+            resp->status = OCTOFS_EINVAL;
+            break;
+        }
 
         resp->status = octofs_stat(img_fd, &s->fh, &out);
         if (resp->status == OCTOFS_OK) {

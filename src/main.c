@@ -11,6 +11,7 @@ static void usage(const char *prog)
     fprintf(stderr, "Usage:\n");
     fprintf(stderr, "  %s mkfs <image> <num_blocks>\n", prog);
     fprintf(stderr, "  %s server <image> <port> <num_workers>\n", prog);
+    fprintf(stderr, "  %s baseline <image> <port> <num_threads>\n", prog);
     exit(1);
 }
 
@@ -71,6 +72,27 @@ int main(int argc, char *argv[])
         int num_workers = (int)w;   /* upper limit checked by coordinator */
 
         int rc = octofs_coordinator_run(img_path, port, num_workers);
+        return (rc == 0) ? 0 : 1;
+
+    } else if (strcmp(argv[1], "baseline") == 0) {
+        if (argc != 5)
+            usage(argv[0]);
+        const char *img_path = argv[2];
+
+        long long p, t;
+        if (parse_num(argv[3], 1, UINT16_MAX, &p) < 0) {
+            fprintf(stderr, "error: port must be an integer in [1, %d]\n",
+                    UINT16_MAX);
+            return 1;
+        }
+        if (parse_num(argv[4], 1, INT_MAX, &t) < 0) {
+            fprintf(stderr, "error: num_threads must be a positive integer\n");
+            return 1;
+        }
+        uint16_t port = (uint16_t)p;
+        int num_threads = (int)t;   /* upper limit checked by baseline */
+
+        int rc = octofs_baseline_run(img_path, port, num_threads);
         return (rc == 0) ? 0 : 1;
 
     } else {
