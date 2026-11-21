@@ -39,3 +39,14 @@ int octofs_stat(int img_fd, const fhandle_t *fh, struct octofs_stat_resp *out)
     (void)out;
     return OCTOFS_EINVAL;
 }
+
+int octofs_create(int img_fd, const fhandle_t *dir, const char *name,
+                  size_t name_len, fhandle_t *out)
+{
+    (void)img_fd;
+    (void)dir;
+    (void)name;
+    (void)name_len;
+    (void)out;
+    return OCTOFS_EINVAL;
+}
