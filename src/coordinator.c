@@ -35,6 +35,8 @@
 #define MAX_RAPID_EXITS   5     /* stop respawning after this many      */
 #define SHUTDOWN_WAIT_MS  2000
 #define CLIENT_SNDTIMEO_S 1     /* drop clients that stop reading       */
+#define MAX_RETRIES       1     /* re-runs allowed for a request that   */
+                                /* was IN_PROGRESS when a worker died   */
 
 #define HDR_SIZE  sizeof(struct octofs_req_hdr)
 #define FRAME_MAX (HDR_SIZE + OCTOFS_MAX_PAYLOAD)
@@ -83,6 +85,8 @@ struct request {
     int next;                           /* worker FIFO / free list  */
     int sent;                           /* 1 = handed to worker     */
     int maybe_done;                     /* re-run after IN_PROGRESS */
+    int attempts;                       /* worker deaths while this */
+                                        /* request was IN_PROGRESS  */
     int client;
     uint32_t client_gen;
     uint64_t client_req_id;
@@ -677,8 +681,25 @@ static void worker_died(int wi, int status)
                 hits++;
                 continue;
             }
-            if (e && e->state == DRC_IN_PROGRESS)
+            if (e && e->state == DRC_IN_PROGRESS) {
+                /*
+                 * This request was executing when the worker died, so it
+                 * may be what killed it (a "query of death").  Requests
+                 * queued behind it never started and are not counted.
+                 * Fail it after MAX_RETRIES re-runs instead of letting it
+                 * crash every worker in turn.  The same path covers a
+                 * request that hangs and is killed by the watchdog.
+                 */
+                if (++r->attempts > MAX_RETRIES) {
+                    logmsg("request tag %llu was in progress at %d worker "
+                           "deaths, failing it with EIO",
+                           (unsigned long long)r->hdr.req_id, r->attempts);
+                    deliver(r, OCTOFS_EIO, NULL, 0);
+                    req_free(ri);
+                    continue;
+                }
                 r->maybe_done = 1;
+            }
             r->sent = 0;
             again++;
         }
