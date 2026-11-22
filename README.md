@@ -41,10 +41,13 @@ To see crash recovery, kill one worker with `kill -9 <worker_pid>`; the coordina
 
 ## Thread-Pool Baseline Server
 
-`src/baseline.c` provides a second, simpler server: a fixed pool of worker
-threads that all block on `accept()`. Each thread serves one client connection
-at a time, so many clients can connect concurrently without interfering. This
-is the baseline we compare the octopus architecture against.
+`src/baseline.c` provides a second, simpler server: a centralized
+producer/consumer thread pool. A single acceptor thread accepts connections
+and enqueues the connected sockets onto one shared, bounded FIFO; a fixed pool
+of worker threads dequeue a socket, serve it to completion, then take the
+next. When the queue is full the acceptor blocks, which applies back pressure
+instead of letting the connection queue grow uncapped. This is the baseline we
+compare the octopus architecture against.
 
 ```bash
 ./octofs baseline disk.img 9000 4    # image, port, number of threads

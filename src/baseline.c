@@ -1,19 +1,102 @@
 #include "octofs.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <signal.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 #define MAX_THREADS 64
+#define MAX_QUEUE   256   /* bounded: producers block when this many wait */
 
-struct worker_ctx {
-    int listen_fd;
-    int img_fd;
+/*
+ * The baseline is a centralized producer/consumer thread pool: one acceptor
+ * thread and a fixed pool of worker threads are joined by a single shared,
+ * bounded FIFO of connected sockets.  The acceptor is the producer; the
+ * workers are the consumers.  This is the architecture described in the
+ * write-up, and the contrast point for OctoFS: OctoFS partitions this one
+ * shared queue into N per-worker private queues.
+ */
+
+struct queue {
+    int      items[MAX_QUEUE];
+    int      head;
+    int      tail;
+    int      count;
+    pthread_mutex_t lock;
+    pthread_cond_t  not_full;
+    pthread_cond_t  not_empty;
 };
 
-/* Serve one client until it disconnects or a request is malformed. */
+struct worker_ctx {
+    struct queue    *q;
+    int              img_fd;
+    volatile int    *running;
+};
+
+static void queue_init(struct queue *q)
+{
+    q->head = q->tail = q->count = 0;
+    pthread_mutex_init(&q->lock, NULL);
+    pthread_cond_init(&q->not_full, NULL);
+    pthread_cond_init(&q->not_empty, NULL);
+}
+
+static void queue_destroy(struct queue *q)
+{
+    pthread_cond_destroy(&q->not_full);
+    pthread_cond_destroy(&q->not_empty);
+    pthread_mutex_destroy(&q->lock);
+}
+
+/* Block until an item can be appended, then append it. */
+static void queue_put(struct queue *q, int fd)
+{
+    pthread_mutex_lock(&q->lock);
+    while (q->count == MAX_QUEUE)
+        pthread_cond_wait(&q->not_full, &q->lock);
+    q->items[q->tail] = fd;
+    q->tail = (q->tail + 1) % MAX_QUEUE;
+    q->count++;
+    pthread_cond_signal(&q->not_empty);
+    pthread_mutex_unlock(&q->lock);
+}
+
+/* Block until an item is available, then remove and return it.  Returns -1
+ * once the queue is shut down (so workers can exit cleanly). */
+static int queue_get(struct queue *q, volatile int *running)
+{
+    int fd;
+    pthread_mutex_lock(&q->lock);
+    while (q->count == 0 && *running)
+        pthread_cond_wait(&q->not_empty, &q->lock);
+    if (q->count == 0) {
+        pthread_mutex_unlock(&q->lock);
+        return -1;
+    }
+    fd = q->items[q->head];
+    q->head = (q->head + 1) % MAX_QUEUE;
+    q->count--;
+    pthread_cond_signal(&q->not_full);
+    pthread_mutex_unlock(&q->lock);
+    return fd;
+}
+
+/* Wake every blocked consumer/producer so a shutdown can complete. */
+static void queue_wake_all(struct queue *q)
+{
+    pthread_mutex_lock(&q->lock);
+    pthread_cond_broadcast(&q->not_empty);
+    pthread_cond_broadcast(&q->not_full);
+    pthread_mutex_unlock(&q->lock);
+}
+
+/* Serve requests from one connection until it disconnects or a request is
+ * malformed.  On SIGPIPE (peer closed) just stop; the accept loop and pool
+ * keep running. */
 static void serve_client(int cfd, int img_fd)
 {
     struct octofs_req_hdr hdr;
@@ -29,16 +112,53 @@ static void serve_client(int cfd, int img_fd)
     }
 }
 
-/* Each worker blocks on accept() and handles one connection at a time. */
+/* Consumer: pull the next connected socket off the shared queue and serve it. */
 static void *worker_loop(void *arg)
 {
     struct worker_ctx *ctx = arg;
+
     for (;;) {
-        int cfd = accept(ctx->listen_fd, NULL, NULL);
+        int cfd = queue_get(ctx->q, (volatile int *)ctx->running);
         if (cfd < 0)
-            continue;
+            break;
         serve_client(cfd, ctx->img_fd);
         close(cfd);
+    }
+    return NULL;
+}
+
+static volatile int g_running = 1;
+
+static void handle_sigterm(int sig)
+{
+    (void)sig;
+    g_running = 0;
+}
+
+/*
+ * Producer: accept connections and enqueue them onto the shared bounded
+ * queue.  A slow worker applies back pressure (blocking on the "queue full"
+ * condition) rather than letting the connection queue grow without bound.
+ */
+struct acceptor_ctx {
+    struct queue *q;
+    int           listen_fd;
+};
+
+static void *accept_loop(void *arg)
+{
+    struct acceptor_ctx *actx = arg;
+
+    while (g_running) {
+        int cfd = accept(actx->listen_fd, NULL, NULL);
+        if (cfd < 0) {
+            if (errno == EINTR)
+                continue;
+            if (!g_running)
+                break;
+            continue;   /* e.g. ECONNABORTED: keep accepting */
+        }
+        queue_put(actx->q, cfd);
     }
     return NULL;
 }
@@ -62,27 +182,75 @@ int octofs_baseline_run(const char *img_path, uint16_t port, int num_threads)
         return -1;
     }
 
-    pthread_t tids[MAX_THREADS];
-    struct worker_ctx ctxs[MAX_THREADS];
+    /* SIGPIPE must not terminate the whole process: an octofs_send_response()
+     * on a half-closed socket returns -1 instead of raising it. */
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGTERM, handle_sigterm);
+    signal(SIGINT, handle_sigterm);
 
-    for (int i = 0; i < num_threads; i++) {
-        ctxs[i].listen_fd = listen_fd;
-        ctxs[i].img_fd = img_fd;
-        if (pthread_create(&tids[i], NULL, worker_loop, &ctxs[i]) != 0) {
-            perror("pthread_create");
-            close(listen_fd);
-            close(img_fd);
-            return -1;
-        }
+    struct queue q;
+    queue_init(&q);
+
+    struct acceptor_ctx actx;
+    actx.q = &q;
+    actx.listen_fd = listen_fd;
+
+    pthread_t acceptor;
+    if (pthread_create(&acceptor, NULL, accept_loop, &actx) != 0) {
+        perror("pthread_create (acceptor)");
+        close(listen_fd);
+        close(img_fd);
+        queue_destroy(&q);
+        return -1;
     }
 
-    fprintf(stderr, "baseline: %d threads serving %s on port %u\n",
-            num_threads, img_path, port);
+    pthread_t tids[MAX_THREADS];
+    struct worker_ctx ctxs[MAX_THREADS];
+    int started = 0;
+    for (int i = 0; i < num_threads && started >= 0; i++) {
+        ctxs[i].q = &q;
+        ctxs[i].img_fd = img_fd;
+        ctxs[i].running = &g_running;
+        if (pthread_create(&tids[i], NULL, worker_loop, &ctxs[i]) != 0) {
+            perror("pthread_create");
+            started = -1;
+            break;
+        }
+        started++;
+    }
+
+    if (started < 0) {
+        g_running = 0;
+        close(listen_fd);
+        queue_wake_all(&q);
+        pthread_join(acceptor, NULL);
+        for (int i = 0; i < started; i++)
+            pthread_join(tids[i], NULL);
+        close(img_fd);
+        queue_destroy(&q);
+        return -1;
+    }
+
+    fprintf(stderr, "baseline: %d threads serving %s on port %u "
+                    "(shared bounded queue, capacity %d)\n",
+            num_threads, img_path, port, MAX_QUEUE);
+
+    pthread_join(acceptor, NULL);
+
+    /* Shutdown: wake the workers with an empty queue so they see a stopped
+     * producer, then drain any sockets still queued. */
+    g_running = 0;
+    close(listen_fd);
+    queue_wake_all(&q);
+
+    int fd;
+    while ((fd = queue_get(&q, &g_running)) >= 0)
+        close(fd);
 
     for (int i = 0; i < num_threads; i++)
         pthread_join(tids[i], NULL);
 
-    close(listen_fd);
     close(img_fd);
+    queue_destroy(&q);
     return 0;
 }
