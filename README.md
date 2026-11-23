@@ -39,6 +39,60 @@ kill <coordinator_pid>               # SIGTERM: coordinator stops all workers, t
 
 To see crash recovery, kill one worker with `kill -9 <worker_pid>`; the coordinator logs the exit and respawns that worker.
 
+## Thread-Pool Baseline Server
+
+`src/baseline.c` provides a second, simpler server: a centralized
+producer/consumer thread pool. A single acceptor thread accepts connections
+and enqueues the connected sockets onto one shared, bounded FIFO; a fixed pool
+of worker threads dequeue a socket, serve it to completion, then take the
+next. When the queue is full the acceptor blocks, which applies back pressure
+instead of letting the connection queue grow uncapped. This is the baseline we
+compare the octopus architecture against.
+
+```bash
+./octofs baseline disk.img 9000 4    # image, port, number of threads
+```
+
+Stop it with `kill <pid>` or Ctrl-C. The threads share no per-client state:
+each connection has its own request/response buffers, and the disk image is
+opened once and shared as a single descriptor (the filesystem layer uses
+positional `pread`/`pwrite`, so concurrent threads do not corrupt the offset).
+
+## Client Wire Protocol
+
+Clients talk to the server over a TCP socket. Every message is a 16-byte header
+followed by a variable-length payload; all integers are in host byte order
+(client and server run on the same machine). The maximum payload is 4352 bytes
+(`BLOCK_SIZE + 256`).
+
+```
+request header (16 bytes):
+    uint64_t req_id;       // client-chosen id, echoed in the reply
+    uint32_t op;           // 1=LOOKUP  2=READ  3=WRITE  4=STAT
+    uint32_t payload_len;  // bytes following the header
+
+response header (16 bytes):
+    uint64_t req_id;       // echo of the request id
+    uint32_t status;       // 0=OK 1=ENOTFOUND 2=EIO 3=ENOSPACE
+                           // 4=EINVAL 5=ESTALE 6=ENOTDIR 7=EISDIR
+    uint32_t payload_len;  // bytes following the header
+```
+
+A file handle is `fhandle_t { uint32_t ino; uint32_t gen; }` (inode number plus
+generation counter). The exact struct definitions are in `src/octofs_proto.h`:
+
+| Op | Request payload | Response payload |
+|---|---|---|
+| LOOKUP (1) | `fhandle_t dir`, `uint32_t name_len`, `name_len` bytes of name | `fhandle_t fh` |
+| READ (2) | `fhandle_t fh`, `uint64_t offset`, `uint32_t length`, `uint32_t pad` | `length` bytes of file data |
+| WRITE (3) | `fhandle_t fh`, `uint64_t offset`, `uint32_t length`, `uint32_t pad`, `length` bytes of data | `uint32_t bytes_written`, `uint32_t pad` |
+| STAT (4) | `fhandle_t fh` | `struct octofs_stat_resp` (type, permissions, link_count, size, atime, mtime, ctime) |
+
+The server validates every request length before dispatch and replies
+`OCTOFS_EINVAL` to malformed requests. The filesystem operations themselves are
+still stubs in `src/fs.c` (they return `OCTOFS_EINVAL`); the networking and
+dispatch path is complete.
+
 ## Sprint 2 Status (Skeleton)
 
 | Component | File | Owner | Status |
