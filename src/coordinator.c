@@ -34,7 +34,7 @@
 #define RAPID_EXIT_MS     2000  /* exit sooner than this = rapid exit   */
 #define MAX_RAPID_EXITS   5     /* stop respawning after this many      */
 #define SHUTDOWN_WAIT_MS  2000
-#define CLIENT_SNDTIMEO_S 1     /* drop clients that stop reading       */
+#define CLIENT_SNDTIMEO_MS 100  /* drop clients that stop reading       */
 #define MAX_RETRIES       1     /* re-runs allowed for a request that   */
                                 /* was IN_PROGRESS when a worker died   */
 
@@ -365,7 +365,7 @@ static void accept_client(void)
     }
 
     int one = 1;
-    struct timeval tv = { CLIENT_SNDTIMEO_S, 0 };
+    struct timeval tv = { 0, CLIENT_SNDTIMEO_MS * 1000 };
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
@@ -434,7 +434,8 @@ static void worker_main(int wi, int sock)
     }
 
     const char *fault = getenv("OCTOFS_FAULT");
-    int crash_after_write = fault && strcmp(fault, "crash_after_write") == 0;
+    int crash_after_write  = fault && strcmp(fault, "crash_after_write") == 0;
+    int crash_after_create = fault && strcmp(fault, "crash_after_create") == 0;
 
     static struct octofs_req_hdr req;
     static struct octofs_resp_hdr resp;
@@ -463,6 +464,14 @@ static void worker_main(int wi, int sock)
             !__atomic_exchange_n(&shm->fault_fired, 1, __ATOMIC_ACQ_REL)) {
             fprintf(stderr, "worker %d (pid %d): injected crash after "
                     "WRITE, before reply\n", wi, getpid());
+            raise(SIGKILL);
+        }
+
+        if (crash_after_create && req.op == OCTOFS_CREATE &&
+            resp.status == OCTOFS_OK &&
+            !__atomic_exchange_n(&shm->fault_fired, 1, __ATOMIC_ACQ_REL)) {
+            fprintf(stderr, "worker %d (pid %d): injected crash after "
+                    "CREATE, before reply\n", wi, getpid());
             raise(SIGKILL);
         }
 
@@ -564,6 +573,7 @@ static void worker_reply(int wi, const struct octofs_resp_hdr *h,
     if (r->maybe_done && r->hdr.op == OCTOFS_CREATE &&
         h->status == OCTOFS_EINVAL) {
         r->hdr.op = OCTOFS_LOOKUP;
+        r->hdr.req_id = next_tag++;
         r->maybe_done = 0;
         r->sent = 0;
         pump_worker(wi);
