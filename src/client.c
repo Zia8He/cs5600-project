@@ -278,8 +278,10 @@ static int op_read(int fd, uint32_t ino, uint32_t gen, uint64_t offset,
     req.pad = 0;
 
     char *data = malloc(length ? length : 1);
-    if (data == NULL)
-        return 1;
+    if (data == NULL) {
+      printf("Data is null, exiting");
+      return 1;
+    }
 
     struct octofs_resp_hdr resp;
     int rc = client_call(fd, OCTOFS_READ, &req, sizeof(req),
