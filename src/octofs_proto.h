@@ -82,13 +82,18 @@ struct octofs_lookup_resp {
     fhandle_t fh;             /* handle of the found file/dir         */
 };
 
-/* CREATE request: fixed header followed by name_len filename bytes. */
+/* ---------------- CREATE ----------------------------------------- */
+/* Request payload:  fhandle_t (parent dir) + name (variable)        */
+/* Response payload: fhandle_t (created file)                        */
+
 struct octofs_create_req {
-    fhandle_t dir;
-    uint32_t name_len;
+    fhandle_t dir;            /* parent directory handle              */
+    uint32_t  name_len;
+    /* followed by name_len bytes of filename (no NUL on wire) */
 };
+
 struct octofs_create_resp {
-    fhandle_t fh;
+    fhandle_t fh;             /* handle of the created file           */
 };
 
 /* ---------------- READ ------------------------------------------ */

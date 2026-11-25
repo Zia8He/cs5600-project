@@ -1,6 +1,9 @@
+#define _GNU_SOURCE
+
 #include "octofs.h"
 
 #include <arpa/inet.h>
+#include <errno.h>
 #include <netinet/in.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -65,13 +68,44 @@ int octofs_recv_request(int sock_fd, struct octofs_req_hdr *hdr,
 int octofs_send_response(int sock_fd, const struct octofs_resp_hdr *hdr,
                          const void *payload, size_t payload_len)
 {
-  if (send(sock_fd, hdr, sizeof(*hdr), 0) != (ssize_t)sizeof(*hdr)) {
-      return -1;
+  /*
+   * MSG_NOSIGNAL keeps send() from raising SIGPIPE when the peer has
+   * already closed the connection; otherwise one bad client would kill
+   * the whole process (SIGPIPE's default action terminates it).  Loop
+   * because a single send() may write fewer bytes than requested.
+   */
+  const char *buf = (const char *)hdr;
+  size_t remaining = sizeof(*hdr);
+
+  while (remaining > 0) {
+      ssize_t n = send(sock_fd, buf, remaining, MSG_NOSIGNAL);
+      if (n < 0) {
+          if (errno == EINTR)
+              continue;
+          return -1;
+      }
+      if (n == 0)
+          return -1;
+      buf += n;
+      remaining -= (size_t)n;
   }
 
-  if (payload_len > 0 &&
-      send(sock_fd, payload, payload_len, 0) != (ssize_t)payload_len) {
-      return -1;
+  if (payload_len > 0) {
+      buf = (const char *)payload;
+      remaining = payload_len;
+
+      while (remaining > 0) {
+          ssize_t n = send(sock_fd, buf, remaining, MSG_NOSIGNAL);
+          if (n < 0) {
+              if (errno == EINTR)
+                  continue;
+              return -1;
+          }
+          if (n == 0)
+              return -1;
+          buf += n;
+          remaining -= (size_t)n;
+      }
   }
 
   return 0;
@@ -123,6 +157,13 @@ int octofs_dispatch(int img_fd, const struct octofs_req_hdr *req, const void *re
       const char *name = (const char *)l + sizeof(*l);
       fhandle_t out = {0};
 
+      if (req->payload_len < sizeof(*l) ||
+          l->name_len > MAX_FILENAME ||
+          sizeof(*l) + l->name_len != req->payload_len) {
+          resp->status = OCTOFS_EINVAL;
+          break;
+      }
+
       resp->status = octofs_lookup(img_fd, &l->dir, name, l->name_len, &out);
       if (resp->status == OCTOFS_OK &&
           resp_payload_size >= sizeof(out)) {
@@ -144,6 +185,11 @@ int octofs_dispatch(int img_fd, const struct octofs_req_hdr *req, const void *re
         }
         const struct octofs_read_req *r = req_payload;
         uint32_t bytes_read = 0;
+
+        if (req->payload_len < sizeof(*r) || r->length > resp_payload_size) {
+            resp->status = OCTOFS_EINVAL;
+            break;
+        }
 
         resp->status = octofs_read(img_fd, &r->fh, r->offset,
                                    resp_payload, r->length, &bytes_read);
@@ -167,6 +213,12 @@ int octofs_dispatch(int img_fd, const struct octofs_req_hdr *req, const void *re
         const void *data = (const char *)w + sizeof(*w);
         struct octofs_write_resp out = {0};
 
+        if (req->payload_len < sizeof(*w) ||
+            sizeof(*w) + w->length != req->payload_len) {
+            resp->status = OCTOFS_EINVAL;
+            break;
+        }
+
         resp->status = octofs_write(img_fd, &w->fh, w->offset, data,
                                     w->length, &out.bytes_written);
         if (resp->status == OCTOFS_OK) {
@@ -183,6 +235,11 @@ int octofs_dispatch(int img_fd, const struct octofs_req_hdr *req, const void *re
         }
         const struct octofs_stat_req *s = req_payload;
         struct octofs_stat_resp out = {0};
+
+        if (req->payload_len < sizeof(*s)) {
+            resp->status = OCTOFS_EINVAL;
+            break;
+        }
 
         resp->status = octofs_stat(img_fd, &s->fh, &out);
         if (resp->status == OCTOFS_OK) {
