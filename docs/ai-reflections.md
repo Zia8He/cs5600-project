@@ -23,6 +23,21 @@ Rather than relying on AI to generate solutions, I worked through the tasks myse
 
 I compared AI suggestions with the course materials and project requirements before making any changes. This helped me better understand the underlying concepts while maintaining responsibility for my own work. Overall, AI served as a supplementary learning and review resource rather than a replacement for independent problem-solving.
 
+## Sprint 3
+
+### Zijuan He
+
+This sprint I used Claude mainly to speed up implementation and testing, while keeping the design decisions myself. The coordinator follows the architecture I designed in Sprints 1 and 2: separate worker processes, crash and hang detection, and a duplicate reply cache. I used Claude to help write parts of the code and to build small test programs, then compiled and ran everything myself on our Ubuntu VM.
+
+Testing was where AI helped most. While reviewing my teammates' pull requests, targeted tests showed that fcntl locks do not serialize threads in our baseline, that a client disconnecting early could crash the whole server through SIGPIPE, and that sending the header and payload in two writes added about 40 ms to every request.
+
+AI was also often wrong when it lacked context. It assumed our CREATE operation was missing because it had only seen an older version of the code, and I had to correct it. After resolving merge conflicts on GitHub, I compiled locally and found a duplicate octofs_create that the web editor had not flagged. I treat AI output as a draft that I verify and can explain line by line.
+
+### Tyler Grozenski
+
+### Xinyi Jiang
+
+
 
 
 
