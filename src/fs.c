@@ -118,7 +118,7 @@ static int get_block(int fd, const struct octofs_super *sb,
     return OCTOFS_OK;
 }
 
-int octofs_stat(int img_fd, const fhandle_t *fh,
+static int stat_internal(int img_fd, const fhandle_t *fh,
                 struct octofs_stat_resp *out)
 {
     if (fh == NULL || out == NULL) {
@@ -149,7 +149,7 @@ int octofs_stat(int img_fd, const fhandle_t *fh,
     return OCTOFS_OK;
 }
 
-int octofs_lookup(int img_fd, const fhandle_t *dir,
+static int lookup_internal(int img_fd, const fhandle_t *dir,
                   const char *name, size_t name_len,
                   fhandle_t *out)
 {
@@ -255,8 +255,8 @@ int octofs_lookup(int img_fd, const fhandle_t *dir,
     return OCTOFS_ENOTFOUND;
 }
 
-/* READ and WRITE will be implemented in the next step. */
-int octofs_read(int img_fd, const fhandle_t *fh,
+/* Internal READ implementation; caller holds the image lock. */
+static int read_internal(int img_fd, const fhandle_t *fh,
                 uint64_t offset, void *buf, uint32_t length,
                 uint32_t *bytes_read)
 {
@@ -342,10 +342,10 @@ int octofs_read(int img_fd, const fhandle_t *fh,
 }
 
 /* Advisory whole-image lock: shared across worker processes. */
-static int lock_image(int fd)
+static int lock_image(int fd, short type)
 {
     struct flock lk = {0};
-    lk.l_type = F_WRLCK;
+    lk.l_type = type;
     lk.l_whence = SEEK_SET;
     return fcntl(fd, F_SETLKW, &lk) == 0 ? OCTOFS_OK : OCTOFS_EIO;
 }
@@ -464,7 +464,7 @@ int octofs_write(int img_fd, const fhandle_t *fh,
     if (offset > max_size || (uint64_t)length > max_size - offset)
         return OCTOFS_EINVAL;
 
-    int rc = lock_image(img_fd);
+    int rc = lock_image(img_fd, F_WRLCK);
     if (rc != OCTOFS_OK) return rc;
 
     struct octofs_super sb;
@@ -521,7 +521,7 @@ int octofs_create(int img_fd, const fhandle_t *dir, const char *name,
         (name_len == 1 && name[0] == '.') ||
         (name_len == 2 && name[0] == '.' && name[1] == '.'))
         return OCTOFS_EINVAL;
-    int rc = lock_image(img_fd);
+    int rc = lock_image(img_fd, F_WRLCK);
     if (rc != OCTOFS_OK) return rc;
     struct octofs_super sb;
     struct octofs_inode parent, child;
@@ -532,7 +532,7 @@ int octofs_create(int img_fd, const fhandle_t *dir, const char *name,
     if (rc != OCTOFS_OK) goto done;
     if (parent.type != INODE_DIR) { rc = OCTOFS_ENOTDIR; goto done; }
     fhandle_t existing;
-    rc = octofs_lookup(img_fd, dir, name, name_len, &existing);
+    rc = lookup_internal(img_fd, dir, name, name_len, &existing);
     if (rc == OCTOFS_OK) { rc = OCTOFS_EINVAL; goto done; }
     if (rc != OCTOFS_ENOTFOUND) goto done;
     if (sb.free_inodes == 0) { rc = OCTOFS_ENOSPACE; goto done; }
@@ -610,6 +610,67 @@ int octofs_create(int img_fd, const fhandle_t *dir, const char *name,
     out->gen = gen;
     rc = OCTOFS_OK;
 done:
+    unlock_image(img_fd);
+    return rc;
+}
+
+
+/* Public LOOKUP: hold a shared lock throughout directory traversal. */
+int octofs_lookup(int img_fd, const fhandle_t *dir,
+                  const char *name, size_t name_len,
+                  fhandle_t *out)
+{
+    if (img_fd < 0 || !dir || !name || !out ||
+        name_len == 0 || name_len > MAX_FILENAME)
+        return OCTOFS_EINVAL;
+
+    int rc = lock_image(img_fd, F_RDLCK);
+    if (rc != OCTOFS_OK)
+        return rc;
+
+    rc = lookup_internal(img_fd, dir, name, name_len, out);
+
+    unlock_image(img_fd);
+    return rc;
+}
+
+/* Public READ: prevent concurrent modification during data reads. */
+int octofs_read(int img_fd, const fhandle_t *fh,
+                uint64_t offset, void *buf, uint32_t length,
+                uint32_t *bytes_read)
+{
+    if (!bytes_read)
+        return OCTOFS_EINVAL;
+
+    *bytes_read = 0;
+
+    if (img_fd < 0 || !fh || (length > 0 && !buf))
+        return OCTOFS_EINVAL;
+
+    int rc = lock_image(img_fd, F_RDLCK);
+    if (rc != OCTOFS_OK)
+        return rc;
+
+    rc = read_internal(img_fd, fh, offset, buf,
+                       length, bytes_read);
+
+    unlock_image(img_fd);
+    return rc;
+}
+
+/* Public STAT: read a consistent snapshot of inode metadata. */
+int octofs_stat(int img_fd, const fhandle_t *fh,
+                struct octofs_stat_resp *out)
+{
+    if (img_fd < 0 || !fh || !out)
+        return OCTOFS_EINVAL;
+
+    int rc = lock_image(img_fd, F_RDLCK);
+    if (rc != OCTOFS_OK)
+        return rc;
+
+    rc = stat_internal(img_fd, fh, out);
+
     unlock_image(img_fd);
     return rc;
 }
