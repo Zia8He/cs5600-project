@@ -575,11 +575,37 @@ int octofs_create(int img_fd, const fhandle_t *dir, const char *name,
     child.link_count = 1;
     child.generation = gen;
     child.atime = child.mtime = child.ctime = (int64_t)time(NULL);
-    rc = write_inode(img_fd, &sb, ino, &child);
-    if (rc != OCTOFS_OK) goto done;
-    sb.free_inodes--;
-    if (pwrite(img_fd, &sb, sizeof(sb), 0) != sizeof(sb)) {
-        rc = OCTOFS_EIO; goto done;
+    /* Reserve directory blocks before committing the child inode. */
+    uint64_t first_block = entry_pos / BLOCK_SIZE;
+    uint64_t last_block =
+        (entry_pos + sizeof(struct octofs_dirent) - 1) / BLOCK_SIZE;
+
+    uint32_t needed = 0;
+    int need_indirect = 0;
+
+    for (uint64_t i = first_block; i <= last_block; i++) {
+        uint32_t block;
+        rc = get_block(img_fd, &sb, &parent, i, &block);
+        if (rc != OCTOFS_OK) goto done;
+
+        if (block == 0) {
+            needed++;
+            if (i >= DIRECT_BLOCKS && parent.indirect == 0)
+                need_indirect = 1;
+        }
+    }
+
+    needed += (uint32_t)need_indirect;
+
+    if (sb.free_blocks < needed) {
+        rc = OCTOFS_ENOSPACE;
+        goto done;
+    }
+
+    for (uint64_t i = first_block; i <= last_block; i++) {
+        uint32_t block;
+        rc = ensure_block(img_fd, &sb, dir->ino, &parent, i, &block);
+        if (rc != OCTOFS_OK) goto done;
     }
     struct octofs_dirent entry = {0};
     entry.inode = ino;
@@ -601,6 +627,16 @@ int octofs_create(int img_fd, const fhandle_t *dir, const char *name,
         }
         written += chunk;
     }
+    /* Commit the child only after the directory entry is written. */
+    rc = write_inode(img_fd, &sb, ino, &child);
+    if (rc != OCTOFS_OK) goto done;
+
+    sb.free_inodes--;
+    if (pwrite(img_fd, &sb, sizeof(sb), 0) != sizeof(sb)) {
+        rc = OCTOFS_EIO;
+        goto done;
+    }
+
     if (entry_pos + sizeof(entry) > parent.size)
         parent.size = entry_pos + sizeof(entry);
     parent.mtime = parent.ctime = (int64_t)time(NULL);
