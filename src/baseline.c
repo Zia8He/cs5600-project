@@ -1,10 +1,14 @@
+#define _POSIX_C_SOURCE 200809L
 #include "octofs.h"
 
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <signal.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -128,11 +132,16 @@ static void *worker_loop(void *arg)
 }
 
 static volatile int g_running = 1;
+static int g_listen_fd = -1;
 
+/* shutdown() is async-signal-safe; on Linux it wakes the acceptor's
+ * blocked accept() with EINVAL, so the accept loop sees g_running == 0. */
 static void handle_sigterm(int sig)
 {
     (void)sig;
     g_running = 0;
+    if (g_listen_fd >= 0)
+        shutdown(g_listen_fd, SHUT_RDWR);
 }
 
 /*
@@ -158,6 +167,9 @@ static void *accept_loop(void *arg)
                 break;
             continue;   /* e.g. ECONNABORTED: keep accepting */
         }
+        /* Same as the coordinator: no Nagle delay on replies. */
+        int one = 1;
+        setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
         queue_put(actx->q, cfd);
     }
     return NULL;
@@ -185,8 +197,13 @@ int octofs_baseline_run(const char *img_path, uint16_t port, int num_threads)
     /* SIGPIPE must not terminate the whole process: an octofs_send_response()
      * on a half-closed socket returns -1 instead of raising it. */
     signal(SIGPIPE, SIG_IGN);
-    signal(SIGTERM, handle_sigterm);
-    signal(SIGINT, handle_sigterm);
+    g_listen_fd = listen_fd;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = handle_sigterm;   /* no SA_RESTART, no SA_RESETHAND */
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGINT, &sa, NULL);
 
     struct queue q;
     queue_init(&q);
