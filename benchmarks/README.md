@@ -161,3 +161,4 @@ Generated summaries and figures are stored under benchmarks/results/.
 To reproduce the analysis:
 
     python3 benchmarks/analyze.py benchmarks/trials/bench_20261130-122750
+    python3 benchmarks/analyze.py benchmarks/trials/fault_20261130-122915
