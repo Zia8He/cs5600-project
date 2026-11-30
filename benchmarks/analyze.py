@@ -14,7 +14,10 @@ Fault runs (run_fault.sh): MTTR per trial, then mean +/- stdev.  The kill
 stalls one operation: the one in flight at the kill, or, if its reply was
 already on its way, the next one.  So the stalled operation is the slower
 of the first two operations that complete after the kill, and
-MTTR = its completion time - the kill time.
+MTTR = its completion time - the kill time.  inject_fault.py only kills a
+worker that used CPU in the last 0.5 s, i.e. the one serving the client,
+so every trial counts.  The coordinator's recovery line (reply-cache hits,
+redispatched requests) is printed next to each trial for reference.
 """
 
 import csv
@@ -26,7 +29,8 @@ import statistics
 import sys
 
 TRIALS_ROOT = "benchmarks/trials"
-STALL_FACTOR = 5        # stalled op must be >= 5x the median before the kill
+RECOVERY_RE = re.compile(r"recovery: (\d+) reply-cache hit\(s\), "
+                         r"(\d+) request\(s\) redispatched")
 
 
 def load(path):
@@ -117,14 +121,19 @@ def fault(run_dir):
 
         med = pct(before, 50)
         end, l = max(after, key=lambda r: r[1])
-        if l < STALL_FACTOR * med:
-            print(f"  {name}: no stall found (slowest op {l} us, median "
-                  f"{med} us); the kill may have missed the client's worker")
-            continue
         mttr = end - kill_us
         mttrs.append(mttr)
-        print(f"  {name}: MTTR {mttr / 1000:.2f} ms (stalled op {l} us, "
-              f"median before kill {med} us, failed ops {errors})")
+        try:
+            with open(path[:-4] + "_server.log") as f:
+                rec = RECOVERY_RE.search(f.read())
+        except OSError:
+            rec = None
+        server = (f"{rec.group(1)} reply-cache hit(s), {rec.group(2)} "
+                  "redispatched" if rec else
+                  "no request had been sent to the killed worker")
+        print(f"  {name}: MTTR {mttr / 1000:.2f} ms (stalled op {l} us = "
+              f"{l / max(med, 1):.1f}x median {med} us; server: {server}; "
+              f"failed ops {errors})")
 
     if mttrs:
         m, sd = mean_sd(mttrs)
