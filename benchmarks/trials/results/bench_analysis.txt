@@ -1,0 +1,11 @@
+Run directory: benchmarks/trials/bench_20261130-122754
+
+No-fault runs (latency in us, nearest-rank percentiles)
+arch        mode   trials  ops/s mean +/- sd      mean    p50    p95    p99     max
+baseline    read        5  13267 +/- 1998           76     62    120    278  147913
+baseline    write       5  14886 +/- 1436           67     62    104    171    5957
+baseline    mixed       5  15145 +/- 907            66     61     99    164    1748
+coordinator read        5  5481 +/- 356            182    162    272    528    7263
+coordinator write       5  5294 +/- 538            190    167    278    512  119274
+coordinator mixed       5  5559 +/- 166            179    164    253    425   17318
+

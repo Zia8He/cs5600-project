@@ -1,0 +1,8 @@
+[      3 ms] coordinator: worker 0 started (pid 8595)
+[      3 ms] coordinator: worker 1 started (pid 8596)
+[      3 ms] coordinator: serving /tmp/octofs_fault.img on port 9300 with 2 workers
+[   1657 ms] coordinator: worker 1 (pid 8596) killed by signal 9
+[   1657 ms] coordinator: worker 1 started (pid 8604)
+[   1657 ms] coordinator: worker 1 recovery: 0 reply-cache hit(s), 1 request(s) redispatched
+[   3156 ms] coordinator: shutting down
+[   3166 ms] coordinator: stats: requests=17366 crashes=1 respawns=1 cache_hits=0 redispatched=1 hang_kills=0

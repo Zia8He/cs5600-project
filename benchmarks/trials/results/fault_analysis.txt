@@ -1,0 +1,10 @@
+Run directory: benchmarks/trials/fault_20261130-122915
+
+Fault runs (worker SIGKILLed mid-run)
+  fault_t1: MTTR 0.97 ms (stalled op 923 us = 5.7x median 163 us; server: 0 reply-cache hit(s), 1 redispatched; failed ops 0)
+  fault_t2: MTTR 1.02 ms (stalled op 991 us = 6.1x median 162 us; server: 0 reply-cache hit(s), 1 redispatched; failed ops 0)
+  fault_t3: MTTR 0.18 ms (stalled op 763 us = 4.7x median 162 us; server: 0 reply-cache hit(s), 1 redispatched; failed ops 0)
+  fault_t4: MTTR 0.82 ms (stalled op 829 us = 5.1x median 163 us; server: 0 reply-cache hit(s), 1 redispatched; failed ops 0)
+  fault_t5: MTTR 1.18 ms (stalled op 1022 us = 6.0x median 169 us; server: 0 reply-cache hit(s), 1 redispatched; failed ops 0)
+  MTTR over 5 trials: 0.83 +/- 0.38 ms
+
