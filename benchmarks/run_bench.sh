@@ -1,127 +1,46 @@
 #!/bin/bash
 #
-# run_bench.sh — Automated benchmark for OctoFS coordinator vs baseline
+# run_bench.sh: no-fault benchmark of the baseline (thread pool) and the
+# coordinator (OctoFS), one client, read / write / mixed workloads.
 #
-# Usage: ./benchmarks/run_bench.sh [num_trials] [num_ops]
-#
-# Runs from the repo root.  Produces CSV files in benchmarks/trials/.
+# Usage (from any directory):  bash benchmarks/run_bench.sh [TRIALS] [OPS]
+# Each invocation writes to a new directory benchmarks/trials/bench_<time>/.
+# Trials of the two architectures are interleaved so slow drift in the VM
+# affects both equally.
 
 set -euo pipefail
+cd "$(dirname "$0")/.."                 # repo root
 
 TRIALS=${1:-5}
-OPS=${2:-1000}
+OPS=${2:-20000}
 DATA_SIZE=4096
 NUM_FILES=64
-NUM_WORKERS=4
-IMG_BLOCKS=8192        # 32 MB image — fits the working set in cache
+NUM_WORKERS=4      # worker processes (coordinator) = worker threads (baseline)
+IMG_BLOCKS=8192    # 32 MB image
 HOST=127.0.0.1
+PORT=9100
+IMG=/tmp/octofs_bench.img
 
-PORT_COORD=9100
-PORT_BASE=9200
+source benchmarks/common.sh
 
-TRIAL_DIR="benchmarks/trials"
-mkdir -p "$TRIAL_DIR"
+RUN_DIR="benchmarks/trials/bench_$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$RUN_DIR"
+build
+echo "Writing to $RUN_DIR ($TRIALS trials x $OPS ops, $NUM_WORKERS workers)"
 
-# ---- helpers -----------------------------------------------------
-
-wait_for_port() {
-    local port=$1
-    for i in $(seq 1 30); do
-        if nc -z "$HOST" "$port" 2>/dev/null; then return 0; fi
-        sleep 0.1
-    done
-    echo "ERROR: port $port did not open" >&2
-    return 1
-}
-
-cleanup() {
-    # Kill any background servers we started
-    kill "$COORD_PID" 2>/dev/null || true
-    kill "$BASE_PID" 2>/dev/null || true
-    wait "$COORD_PID" 2>/dev/null || true
-    wait "$BASE_PID" 2>/dev/null || true
-    rm -f /tmp/bench_coord.img /tmp/bench_base.img
-}
-trap cleanup EXIT
-
-COORD_PID=0
-BASE_PID=0
-
-# ---- build -------------------------------------------------------
-
-echo "=== Building ==="
-make -s
-
-if [ ! -f benchmarks/bench_client ]; then
-    gcc -O2 -Wall -Wextra -Isrc -o benchmarks/bench_client \
-        benchmarks/bench_client.c
-fi
-
-# ---- coordinator benchmark ---------------------------------------
-
-echo ""
-echo "=== Coordinator (OctoFS): $TRIALS trials x $OPS ops ==="
-
-for mode in read write mixed; do
-    for t in $(seq 1 "$TRIALS"); do
-        # Fresh image each trial
-        rm -f /tmp/bench_coord.img
-        ./octofs mkfs /tmp/bench_coord.img $IMG_BLOCKS 2>/dev/null
-
-        ./octofs server /tmp/bench_coord.img $PORT_COORD $NUM_WORKERS \
-            >/dev/null 2>&1 &
-        COORD_PID=$!
-        wait_for_port $PORT_COORD
-
-        # Setup files
-        benchmarks/bench_client $HOST $PORT_COORD setup $NUM_FILES \
-            $DATA_SIZE 2>/dev/null
-
-        # Run benchmark
-        OUT="$TRIAL_DIR/coord_${mode}_t${t}.csv"
-        benchmarks/bench_client $HOST $PORT_COORD "$mode" $OPS \
-            $DATA_SIZE > "$OUT" 2>"$TRIAL_DIR/coord_${mode}_t${t}.log"
-
-        echo "  $mode trial $t: $(tail -1 "$TRIAL_DIR/coord_${mode}_t${t}.log")"
-
-        kill "$COORD_PID" 2>/dev/null || true
-        wait "$COORD_PID" 2>/dev/null || true
-        COORD_PID=0
-        sleep 0.2
+for t in $(seq 1 "$TRIALS"); do
+    for mode in read write mixed; do
+        for arch in base coord; do
+            name="${arch}_${mode}_t${t}"
+            start_server "$arch" "$RUN_DIR/${name}_server.log"
+            run_client /dev/null /tmp/octofs_setup.log \
+                -m setup -f "$NUM_FILES" -s "$DATA_SIZE"
+            run_client "$RUN_DIR/$name.csv" "$RUN_DIR/$name.log" \
+                -m "$mode" -n "$OPS" -f "$NUM_FILES" -s "$DATA_SIZE"
+            echo "  $name: $(tail -1 "$RUN_DIR/$name.log")"
+            stop_server
+        done
     done
 done
 
-# ---- baseline benchmark ------------------------------------------
-
-echo ""
-echo "=== Baseline (thread-pool): $TRIALS trials x $OPS ops ==="
-
-for mode in read write mixed; do
-    for t in $(seq 1 "$TRIALS"); do
-        rm -f /tmp/bench_base.img
-        ./octofs mkfs /tmp/bench_base.img $IMG_BLOCKS 2>/dev/null
-
-        ./octofs baseline /tmp/bench_base.img $PORT_BASE $NUM_WORKERS \
-            >/dev/null 2>&1 &
-        BASE_PID=$!
-        wait_for_port $PORT_BASE
-
-        benchmarks/bench_client $HOST $PORT_BASE setup $NUM_FILES \
-            $DATA_SIZE 2>/dev/null
-
-        OUT="$TRIAL_DIR/base_${mode}_t${t}.csv"
-        benchmarks/bench_client $HOST $PORT_BASE "$mode" $OPS \
-            $DATA_SIZE > "$OUT" 2>"$TRIAL_DIR/base_${mode}_t${t}.log"
-
-        echo "  $mode trial $t: $(tail -1 "$TRIAL_DIR/base_${mode}_t${t}.log")"
-
-        kill "$BASE_PID" 2>/dev/null || true
-        wait "$BASE_PID" 2>/dev/null || true
-        BASE_PID=0
-        sleep 0.2
-    done
-done
-
-echo ""
-echo "=== Done.  Raw data in $TRIAL_DIR/ ==="
-echo "Run:  python3 benchmarks/analyze.py"
+echo "Done. Analyze with: python3 benchmarks/analyze.py $RUN_DIR"

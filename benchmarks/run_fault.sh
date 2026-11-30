@@ -1,85 +1,51 @@
 #!/bin/bash
 #
-# run_fault.sh — Fault injection benchmark for MTTR measurement
+# run_fault.sh: MTTR of the coordinator when a worker is killed mid-run.
 #
-# Measures how long the coordinator takes to recover from a worker
-# crash, by sending a steady stream of requests and killing a worker
-# mid-stream.  MTTR is defined as the gap between the last successful
-# response before the fault and the first successful response after.
+# Each trial starts the coordinator, creates the files, runs one client
+# with a mixed workload for RUN_SECS seconds, and KILL_AT seconds in
+# SIGKILLs the worker serving that client (benchmarks/inject_fault.py).
+# analyze.py then computes MTTR from the client's CSV and the kill time.
 #
-# Usage: ./benchmarks/run_fault.sh [num_trials]
-#
-# The coordinator must be built with OCTOFS_FAULT support in the
-# worker (already present in coordinator.c).
+# Usage (from any directory):  bash benchmarks/run_fault.sh [TRIALS]
+# Each invocation writes to a new directory benchmarks/trials/fault_<time>/.
 
 set -euo pipefail
+cd "$(dirname "$0")/.."                 # repo root
 
 TRIALS=${1:-5}
-OPS=500
+RUN_SECS=3
+KILL_AT=1.5
 DATA_SIZE=4096
-NUM_FILES=32
+NUM_FILES=64
 NUM_WORKERS=2
 IMG_BLOCKS=8192
 HOST=127.0.0.1
 PORT=9300
+IMG=/tmp/octofs_fault.img
 
-TRIAL_DIR="benchmarks/trials"
-mkdir -p "$TRIAL_DIR"
+source benchmarks/common.sh
 
-wait_for_port() {
-    for i in $(seq 1 30); do
-        if nc -z "$HOST" "$1" 2>/dev/null; then return 0; fi
-        sleep 0.1
-    done
-    echo "ERROR: port $1 did not open" >&2; return 1
-}
-
-SERVER_PID=0
-cleanup() {
-    kill "$SERVER_PID" 2>/dev/null || true
-    wait "$SERVER_PID" 2>/dev/null || true
-    rm -f /tmp/bench_fault.img
-}
-trap cleanup EXIT
-
-echo "=== Building ==="
-make -s
-[ -f benchmarks/bench_client ] || \
-    gcc -O2 -Wall -Wextra -Isrc -o benchmarks/bench_client \
-        benchmarks/bench_client.c
-
-echo ""
-echo "=== Fault injection: $TRIALS trials x $OPS ops ==="
+RUN_DIR="benchmarks/trials/fault_$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$RUN_DIR"
+build
+echo "Writing to $RUN_DIR ($TRIALS trials, kill at ${KILL_AT}s of ${RUN_SECS}s)"
 
 for t in $(seq 1 "$TRIALS"); do
-    rm -f /tmp/bench_fault.img
-    ./octofs mkfs /tmp/bench_fault.img $IMG_BLOCKS 2>/dev/null
+    name="fault_t${t}"
+    start_server coord "$RUN_DIR/${name}_server.log"
+    run_client /dev/null /tmp/octofs_setup.log \
+        -m setup -f "$NUM_FILES" -s "$DATA_SIZE"
 
-    # crash_after_write: the first WRITE that completes kills the worker
-    # before it replies.  The flag is one-shot (fault_fired in shared mem).
-    OCTOFS_FAULT=crash_after_write \
-        ./octofs server /tmp/bench_fault.img $PORT $NUM_WORKERS \
-        2>"$TRIAL_DIR/fault_server_t${t}.log" &
-    SERVER_PID=$!
-    wait_for_port $PORT
+    run_client "$RUN_DIR/$name.csv" "$RUN_DIR/$name.log" \
+        -m mixed -d "$RUN_SECS" -f "$NUM_FILES" -s "$DATA_SIZE" &
+    client_pid=$!
+    python3 benchmarks/inject_fault.py "$RUN_DIR/${name}_server.log" \
+        "$KILL_AT" >"$RUN_DIR/$name.kill"
+    wait "$client_pid"
 
-    benchmarks/bench_client $HOST $PORT setup $NUM_FILES $DATA_SIZE \
-        2>/dev/null
-
-    # mixed workload so the fault fires on a write
-    OUT="$TRIAL_DIR/fault_mixed_t${t}.csv"
-    benchmarks/bench_client $HOST $PORT mixed $OPS $DATA_SIZE \
-        > "$OUT" 2>"$TRIAL_DIR/fault_mixed_t${t}.log"
-
-    echo "  trial $t: $(tail -1 "$TRIAL_DIR/fault_mixed_t${t}.log")"
-    echo "    server: $(grep -E 'recovery|cache_hit|crash' \
-        "$TRIAL_DIR/fault_server_t${t}.log" | tail -3)"
-
-    kill "$SERVER_PID" 2>/dev/null || true
-    wait "$SERVER_PID" 2>/dev/null || true
-    SERVER_PID=0
-    sleep 0.2
+    echo "  $name: $(cat "$RUN_DIR/$name.kill"); $(tail -1 "$RUN_DIR/$name.log")"
+    stop_server
 done
 
-echo ""
-echo "=== Done.  Analyze MTTR with: python3 benchmarks/analyze.py --fault ==="
+echo "Done. Analyze with: python3 benchmarks/analyze.py $RUN_DIR"

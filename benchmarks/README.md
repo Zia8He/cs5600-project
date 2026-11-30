@@ -1,79 +1,82 @@
 # OctoFS Benchmarks
 
-## Overview
-
-This directory contains the automated benchmarking rig for comparing the OctoFS coordinator (process-per-worker with fault recovery) against the baseline (shared thread pool).
+Automated black-box benchmarks for the two OctoFS servers: the baseline
+(`octofs baseline`, one shared thread pool) and the coordinator
+(`octofs server`, worker processes with crash recovery). The scripts can be
+started from any directory; they change to the repo root themselves.
 
 ## Files
 
 | File | Purpose |
-|------|---------|
-| `bench_client.c` | C benchmark client. Sends batches of read/write/mixed operations and records per-request latency as CSV. |
-| `run_bench.sh` | Main benchmark script. Starts servers, runs multiple trials for both architectures, collects raw data. |
-| `run_fault.sh` | Fault injection benchmark. Measures MTTR by crashing a worker mid-stream. |
-| `analyze.py` | Reads CSV trial data, computes mean, p50, p95, p99 latency, throughput, and MTTR. |
-| `trials/` | Raw CSV and log output from benchmark runs. |
+|---|---|
+| `bench_client.c` | Closed-loop client on one TCP connection; one CSV row per operation |
+| `common.sh` | Shared shell helpers: build, start/stop a server, run the client |
+| `run_bench.sh` | No-fault runs: both servers x read/write/mixed x N trials |
+| `run_fault.sh` | Fault runs: kills the coordinator worker serving the client, mid-run |
+| `inject_fault.py` | Finds the busy worker (CPU time from `/proc`) and SIGKILLs it at a fixed time |
+| `analyze.py` | Throughput, latency percentiles and MTTR for one run directory |
+| `trials/` | Raw data; every script invocation gets its own subdirectory |
 
-## Quick Start
+## Requirements
 
-From the repo root:
+Linux (the fault injector reads `/proc`), gcc, make, Python 3.7 or newer.
+
+The baseline must set `TCP_NODELAY` on client sockets, as the coordinator
+does. Without it, every baseline reply waits about 40 ms for a delayed ACK
+(Nagle's algorithm), and a 20000-operation baseline trial takes about
+15 minutes.
+
+## Usage
 
 ```bash
-# Build everything (including the bench client)
-make
-gcc -O2 -Wall -Wextra -Isrc -o benchmarks/bench_client benchmarks/bench_client.c
-
-# Run the full benchmark suite (5 trials x 1000 ops, both architectures)
-bash benchmarks/run_bench.sh
-
-# Run fault injection trials
-bash benchmarks/run_fault.sh
-
-# Analyze results
-python3 benchmarks/analyze.py --all
+bash benchmarks/run_bench.sh [TRIALS] [OPS]   # default: 5 trials x 20000 ops
+bash benchmarks/run_fault.sh [TRIALS]         # default: 5 trials
+python3 benchmarks/analyze.py [RUN_DIR]       # default: most recent run
 ```
 
-## Configuration
+Running the client by hand against a server on port 9000:
 
-Edit the variables at the top of each script:
+```bash
+benchmarks/bench_client -m setup -f 64 127.0.0.1 9000
+benchmarks/bench_client -m mixed -n 20000 -f 64 127.0.0.1 9000 > out.csv
+```
 
-- `TRIALS` — number of trials per configuration (default: 5)
-- `OPS` — operations per trial (default: 1000)
-- `DATA_SIZE` — bytes per read/write (default: 4096)
-- `NUM_WORKERS` — worker count for both architectures (default: 4)
-- `IMG_BLOCKS` — disk image size in blocks (default: 8192 = 32 MB)
+Client options: `-m setup|read|write|mixed`, `-f` number of files,
+`-s` bytes per operation (1 to 4096), `-n` number of operations,
+`-d` run for a number of seconds instead.
+
+## Workloads
+
+- `setup` creates `f_0 .. f_<F-1>` and writes the given number of bytes to
+  each (not timed). Run it with the same `-f` as the measured run.
+- `read` and `write` use offset 0 and cycle through the files.
+- `mixed` alternates write and read.
+
+## Method
+
+- Every trial uses a fresh 32 MB image and a fresh server process.
+- Baseline and coordinator trials are interleaved, so drift in the VM
+  affects both.
+- One client, so each server uses one worker (process or thread).
+  Concurrent clients are not implemented yet.
+- Fault runs use 2 coordinator workers. The client runs a mixed workload
+  for 3 s and the worker serving it is killed with SIGKILL at 1.5 s.
+- Servers are stopped with SIGTERM, then SIGKILL after 1 s.
 
 ## Metrics
 
-| Metric | Definition | Source |
-|--------|-----------|--------|
-| Throughput | Operations per second | bench_client stderr summary |
-| Mean latency | Average request round-trip time | Per-request CSV timestamps |
-| p50 / p95 / p99 | Latency percentiles | Per-request CSV timestamps |
-| MTTR | Time of the recovery request (spike) during fault injection | Per-request CSV + threshold detection |
+| Metric | How it is computed |
+|---|---|
+| Throughput | successful ops / (last completion - first start) per trial; mean +/- stdev across trials |
+| Latency | per-operation round trip seen by the client (CLOCK_MONOTONIC); mean, p50, p95, p99 (nearest rank) and max over all trials |
+| MTTR | completion time of the stalled operation - kill time; the stalled operation is the slower of the first two operations completing after the kill |
 
-## Workload Modes
+## Raw data
 
-- **setup** — Creates N files with initial data. Run once before read/mixed benchmarks.
-- **read** — Sequential reads of existing files.
-- **write** — Sequential writes (overwrite at offset 0).
-- **mixed** — Alternating read/write operations.
+- `trials/bench_<time>/`: `<arch>_<mode>_t<N>.csv`, `.log` (client summary),
+  `_server.log`
+- `trials/fault_<time>/`: `fault_t<N>.csv`, `.log`, `.kill` (kill time,
+  worker, pid), `_server.log`
 
-## Methodology
-
-- Each trial uses a fresh disk image to avoid caching artifacts.
-- Server is started and stopped per trial.
-- The benchmark client resolves file handles during setup (not measured).
-- Only successful operations (status=0) are included in latency statistics.
-- Environment: single Linux VM. Document CPU, memory, and kernel version when reporting.
-
-## Raw Data Format
-
-Each CSV file has columns: `op_num,op_type,latency_us,status`
-
-```
-op_num,op_type,latency_us,status
-0,write,245,0
-1,read,89,0
-...
-```
+CSV columns: `op,type,start_us,latency_us,status`. `start_us` is wall-clock
+time (CLOCK_REALTIME) so it can be compared with the kill time.
