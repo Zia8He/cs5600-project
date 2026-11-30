@@ -1,0 +1,7 @@
+[      1 ms] coordinator: worker 0 started (pid 18578)
+[      1 ms] coordinator: worker 1 started (pid 18579)
+[      1 ms] coordinator: worker 2 started (pid 18580)
+[      1 ms] coordinator: worker 3 started (pid 18581)
+[      1 ms] coordinator: serving /tmp/octofs_integrity.img on port 19101 with 4 workers
+[    195 ms] coordinator: shutting down
+[    205 ms] coordinator: stats: requests=1746 crashes=0 respawns=0 cache_hits=0 redispatched=0 hang_kills=0

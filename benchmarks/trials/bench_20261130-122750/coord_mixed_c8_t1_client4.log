@@ -1,0 +1,1 @@
+bench: 20000 ops in 2.152 s = 9293.2 ops/sec (mode=mixed size=4096 files=64 errors=0)
