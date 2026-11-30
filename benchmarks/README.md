@@ -120,13 +120,35 @@ time (CLOCK_REALTIME) so it can be compared with the kill time.
 - Operation size: 4096 bytes
 - Shared files: 64
 
+## Fault Injection and MTTR
 
+    bash benchmarks/run_fault.sh 5
+    python3 benchmarks/analyze.py benchmarks/trials/fault_20261130-122915
+
+- 5 trials, mixed workload, 2 coordinator workers.
+- Worker SIGKILL at 1.5 s into a 3 s run via inject_fault.py.
+- MTTR: 0.83 +/- 0.38 ms (sub-millisecond recovery).
+- All 5 trials: 0 failed operations, 1 request redispatched per trial.
+- Baseline has no equivalent: a thread crash terminates the entire process.
+
+## Deterministic Crash Tests
+
+    OCTOFS_FAULT=crash_after_write ./octofs server <image> <port> 2
+    OCTOFS_FAULT=crash_after_create ./octofs server <image> <port> 2
+
+- crash_after_write: worker killed after pwrite() but before reply.
+  Coordinator returns cached reply (1 DRC hit). Data verified correct.
+- crash_after_create: worker killed after file creation but before reply.
+  Coordinator recovers via LOOKUP fallback. File created exactly once.
+  
 ## Submitted Raw Data and Results
 
 - Raw benchmark data: benchmarks/trials/bench_20261130-122750/
 - Raw integrity logs: benchmarks/trials/integrity_20261130-123749/
 - Published summaries and figures: benchmarks/results/concurrency/
-
+- Raw fault data: benchmarks/trials/fault_20261130-122915/
+- Fault analysis: benchmarks/trials/results/fault_analysis.txt
+  
 The submitted raw data includes 150 uncompressed trial CSV files
 containing 18,600,000 individual request records.
 
