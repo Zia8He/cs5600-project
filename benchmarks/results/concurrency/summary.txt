@@ -1,0 +1,35 @@
+Run directory: benchmarks/trials/bench_20261130-122750
+
+Arch     Mode    Clients        Ops/s       MB/s     p50 us     p99 us
+base     mixed         1      17939.5      73.48       54.4      124.6
+base     mixed         2      26167.7     107.18       80.0      119.4
+base     mixed         4     371831.6    1523.02        9.2       34.8
+base     mixed         8     203283.5     832.65        9.8       80.2
+base     mixed        16     123190.5     504.59       10.6      140.4
+base     read          1      19163.0      78.49       52.2       75.6
+base     read          2      24620.8     100.85       79.8      162.2
+base     read          4     418105.3    1712.56        9.0       24.2
+base     read          8     282643.4    1157.71        9.8       62.8
+base     read         16     151352.5     619.94        9.2      101.2
+base     write         1      18369.6      75.24       55.4       71.6
+base     write         2      25301.4     103.63       81.0      112.4
+base     write         4     344140.1    1409.60       10.0       45.4
+base     write         8     244456.2    1001.29       10.2       68.0
+base     write        16     128408.1     525.96       11.2      120.2
+coord    mixed         1       8840.8      36.21      113.4      163.4
+coord    mixed         2      14120.2      57.84      136.2      238.2
+coord    mixed         4      29282.1     119.94      131.4      258.2
+coord    mixed         8      69148.6     283.23       99.6      298.2
+coord    mixed        16     115835.7     474.46      106.8      388.8
+coord    read          1       8576.6      35.13      113.6      203.0
+coord    read          2      13653.6      55.93      137.2      268.6
+coord    read          4      30289.1     124.06      128.8      226.8
+coord    read          8      70571.2     289.06      101.4      237.8
+coord    read         16      92934.9     380.66      140.0      385.6
+coord    write         1       8456.1      34.64      115.4      192.6
+coord    write         2      13971.6      57.23      138.8      237.0
+coord    write         4      29103.3     119.21      132.8      249.6
+coord    write         8      67885.5     278.06      104.6      285.0
+coord    write        16     130192.1     533.27       94.4      349.0
+Summary saved to benchmarks/trials/bench_20261130-122750/summary.csv
+Figures saved to benchmarks/trials/bench_20261130-122750/figures

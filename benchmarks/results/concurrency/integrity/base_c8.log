@@ -1,0 +1,5 @@
+PASS: 8 concurrent clients
+PASS: 1600 writes
+PASS: 1600 immediate read checks
+PASS: 9 final read checks
+PASS: No data corruption detected
