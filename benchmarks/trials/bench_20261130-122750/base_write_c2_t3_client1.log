@@ -1,0 +1,1 @@
+bench: 20000 ops in 1.601 s = 12494.9 ops/sec (mode=write size=4096 files=64 errors=0)

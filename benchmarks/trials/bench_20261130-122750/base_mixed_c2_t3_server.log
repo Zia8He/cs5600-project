@@ -1,0 +1,1 @@
+baseline: 4 threads serving /tmp/octofs_bench.img on port 19100 (shared bounded queue, capacity 256)

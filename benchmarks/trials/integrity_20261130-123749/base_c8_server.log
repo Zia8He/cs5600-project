@@ -1,0 +1,1 @@
+baseline: 4 threads serving /tmp/octofs_integrity.img on port 19101 (shared bounded queue, capacity 256)

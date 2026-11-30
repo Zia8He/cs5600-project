@@ -1,0 +1,7 @@
+[      5 ms] coordinator: worker 0 started (pid 13689)
+[      5 ms] coordinator: worker 1 started (pid 13690)
+[      5 ms] coordinator: worker 2 started (pid 13691)
+[      5 ms] coordinator: worker 3 started (pid 13692)
+[      5 ms] coordinator: serving /tmp/octofs_bench.img on port 19100 with 4 workers
+[   2831 ms] coordinator: shutting down
+[   2842 ms] coordinator: stats: requests=80384 crashes=0 respawns=0 cache_hits=0 redispatched=0 hang_kills=0

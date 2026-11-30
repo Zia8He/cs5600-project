@@ -132,7 +132,11 @@ def summarize(run_dir):
     if not results:
         return False
 
-    summary = os.path.join(run_dir, "summary.csv")
+    results_dir = os.path.join(
+        "benchmarks", "results", os.path.basename(os.path.normpath(run_dir))
+    )
+    os.makedirs(results_dir, exist_ok=True)
+    summary = os.path.join(results_dir, "summary.csv")
 
     with open(summary, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(results[0]))
@@ -153,7 +157,7 @@ def summarize(run_dir):
             f"{r['p99_us_mean']:>10.1f}"
         )
 
-    figures = os.path.join(run_dir, "figures")
+    figures = os.path.join(results_dir, "figures")
     os.makedirs(figures, exist_ok=True)
 
     plots = [

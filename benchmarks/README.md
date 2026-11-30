@@ -93,7 +93,7 @@ time (CLOCK_REALTIME) so it can be compared with the kill time.
 - Mean and sample standard deviation across five trials.
 - Aggregate throughput uses the elapsed time across all clients.
 - MB/s uses decimal megabytes and 4096 bytes per operation.
-- Generates summary.csv and 12 figures in PNG and PDF formats.
+- Generates summary.csv and 12 figures under benchmarks/results/<run-name>/.
 - Matplotlib is required for figure generation.
 
 ## Concurrent Write Integrity
@@ -119,3 +119,23 @@ time (CLOCK_REALTIME) so it can be compared with the kill time.
 - Filesystem image: 32 MiB
 - Operation size: 4096 bytes
 - Shared files: 64
+
+
+## Submitted Raw Data and Results
+
+- Raw benchmark data: benchmarks/trials/bench_20261130-122750/
+- Raw integrity logs: benchmarks/trials/integrity_20261130-123749/
+- Published summaries and figures: benchmarks/results/concurrency/
+
+The submitted raw data includes 150 uncompressed trial CSV files
+containing 18,600,000 individual request records.
+
+Each aggregate trial CSV preserves all measured requests from all
+clients. Duplicate per-client CSV files are retained locally.
+
+All benchmark scripts write raw data under benchmarks/trials/.
+Generated summaries and figures are stored under benchmarks/results/.
+
+To reproduce the analysis:
+
+    python3 benchmarks/analyze.py benchmarks/trials/bench_20261130-122750

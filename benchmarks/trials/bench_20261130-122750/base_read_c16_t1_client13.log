@@ -1,0 +1,1 @@
+bench: 20000 ops in 0.205 s = 97674.9 ops/sec (mode=read size=4096 files=64 errors=0)
