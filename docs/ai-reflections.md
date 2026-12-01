@@ -37,6 +37,12 @@ AI was also often wrong when it lacked context. It assumed our CREATE operation 
 
 ### Xinyi Jiang
 
+During Sprint 3, I used AI like Claude and GPT to assist with filesystem implementation, debugging, and performance benchmarking. AI helped me understand file locking and inode allocation, develop test cases, and automate concurrent benchmark experiments.
+
+Based on feedback from my teammates, I improved the locking mechanism and fixed an inode allocation issue. I also used AI to assist with throughput and latency analysis and generate performance graphs.
+
+However, AI suggestions were not always consistent with the project requirements, particularly regarding raw data storage. I reviewed the suggestions, tested the code on our Ubuntu VM, and verified the experimental results. This sprint reinforced the importance of independent judgment, thorough testing, and careful verification when using AI for software development.
+
 
 
 
