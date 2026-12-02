@@ -152,7 +152,7 @@ Scope items 1–5 from the Sprint 1 proposal stand. Items 6 and 7 below are adde
 
 **Relevance:** This is directly applicable because we will be attempting a similar idea. This resource offers helpful code examples which demonstrate different approaches to workload scheduling and their performance implications.
 
-### [9] V. Bartenev, "Thread Pools in NGINX Boost Performance 9x!", NGINX Blog, June 19, 2015. [Link](https://www.nginx.com/blog/thread-pools-boost-performance-9x)
+### [9] V. Bartenev, "Thread Pools in NGINX Boost Performance 9x!", NGINX Blog, June 19, 2015. [Link](https://www.nginx.com/blog/thread-pools-boost-performance-9x.html)
 
 **Category:** Blog
 
