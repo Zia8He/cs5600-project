@@ -35,6 +35,8 @@ AI was also often wrong when it lacked context. It assumed our CREATE operation 
 
 ### Tyler Grozenski
 
+This sprint I used our NEU Anthropic Claude subscription to speed up my code generation. I found it particularly useful before any code was written as a brainstorming tool. It was helpful to have something to bounce ideas off of while deciding my implementation. There are many ways to do things so I used AI tools to explore some of the tradeoffs for different approaches before I committed a lot of time to one way or doing things. For writing code it was useful to write function definitions myself first to sketch the system out. Then when I had claude generate a function I compared it with what I was envisioning in my head. I found that often what I was imagining wouldn't quite work so every prompt was an opportunity to refine our approach. I think that trying to overplan can end up with a very brittle end product, so I gave myself lots of room to adjust things while working. A particularly useful trait LLMs have is that they will always do what they are told. Something that would have been a lot of manual effort to redo before was less so, so I did my best to use this to avoid "hacky workarounds" and instead tried to fix things properly. The LLM doesn't get bored or tired so I used it as a resource to add refinements I might not want to take the time to type out myself.
+
 ### Xinyi Jiang
 
 During Sprint 3, I used AI like Claude and GPT to assist with filesystem implementation, debugging, and performance benchmarking. AI helped me understand file locking and inode allocation, develop test cases, and automate concurrent benchmark experiments.
