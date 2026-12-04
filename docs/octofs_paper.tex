@@ -1,0 +1,287 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{booktabs}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{OctoFS: A Concurrent File Server with Octopus-Inspired Fault Isolation}
+
+\author{
+\IEEEauthorblockN{Zijuan He}
+\IEEEauthorblockA{Khoury College of Computer Sciences\\
+Northeastern University\\
+he.zij@northeastern.edu}
+\and
+\IEEEauthorblockN{Tyler Grozenski}
+\IEEEauthorblockA{Khoury College of Computer Sciences\\
+Northeastern University\\
+grozenski.t@northeastern.edu}
+\and
+\IEEEauthorblockN{Xinyi Jiang}
+\IEEEauthorblockA{Khoury College of Computer Sciences\\
+Northeastern University\\
+jiang.x2@northeastern.edu}
+}
+
+\maketitle
+
+% ============================================================
+% ABSTRACT
+% ============================================================
+\begin{abstract}
+
+We present OctoFS, a concurrent file server that supports LOOKUP, READ, WRITE, STAT, and CREATE operations over an NFS-like protocol, storing files in a custom disk image format. As a research extension, we implement an octopus-inspired architecture in which the server is organized into autonomous worker processes, each with an independent request queue and a private execution context, coordinated by a lightweight parent process that handles metadata consistency, request routing, and fault recovery. We compare this design against a traditional thread-pool baseline under identical workloads. Our research question asks: what does process-level fault isolation cost in steady-state latency, and how much does it buy in recovery time when a worker fails? We hypothesize that the octopus architecture reduces mean time to recovery by at least an order of magnitude at the price of a measurable increase in tail latency under normal load.
+\end{abstract}
+
+% ============================================================
+% I. INTRODUCTION
+% ============================================================
+\section{Introduction}
+
+Concurrent file servers must balance throughput, latency, and fault tolerance. The conventional approach uses a shared thread pool behind a producer/consumer bounded buffer: simple, well-understood, and efficient under normal load. However, a crash or hang in any thread can stall the entire pool, because all threads share one address space and contend on the same synchronization primitives.
+
+The octopus nervous system distributes two-thirds of its 500 million neurons across its eight arms, giving each arm autonomous sensory processing and motor control while a central brain coordinates high-level behavior. We apply this biological model to file server architecture: each worker runs as a separate process with its own request queue and local state, while a coordinator process handles connection routing, heartbeat monitoring, and crash recovery via \texttt{fork()}/\texttt{SIGCHLD}.
+
+This decomposition is not new. Gray's 1985 analysis of Tandem systems~\cite{gray85} established the fail-fast module principle, and production servers such as nginx have used process-level worker isolation for decades. What remains unquantified for a small file server is the cost of this isolation when nothing is failing. Partitioning one shared queue into $N$ private queues removes a contention point but also removes work-stealing, so a worker can sit idle while another worker's queue backs up.
+
+Our research question is: \emph{Does process-level worker isolation reduce mean time to recovery under partial failure, and if so, at what cost to tail latency under normal load?}
+
+% ============================================================
+% II. RELATED WORK
+% ============================================================
+\section{Related Work}
+
+\subsection{Stateless Protocols and Duplicate Detection}
+
+The Sun NFS protocol~\cite{sandberg85} introduced the stateless server model for networked file access: every client request carries all the information the server needs, so a server restart does not require session re-establishment. Birrell and Nelson~\cite{birrell84} formalized the semantics of remote procedure calls and identified the fundamental ambiguity of a call that receives no reply: the client cannot distinguish server failure from network loss. The Linux kernel's NFS duplicate reply cache~\cite{nfscache} solves this for non-idempotent operations by remembering recent replies keyed on the request transaction ID. OctoFS adopts the same mechanism: each request carries a unique ID, and the coordinator maintains a shared-memory reply cache so that a request whose worker died after completing the operation returns the cached result instead of re-executing.
+
+\subsection{Fault Isolation and Recovery}
+
+Gray~\cite{gray85} analyzed real failure data from Tandem NonStop systems and argued that the hardware fault-tolerance recipe (decompose into fail-fast modules, detect failure quickly, restart rather than repair) can be applied to software. His availability model, $A = \text{MTBF} / (\text{MTBF} + \text{MTTR})$, frames recovery time as the dominant lever for small systems where mean time between failures is already long. The nginx thread pool architecture~\cite{nginx-threadpool} demonstrates that moving blocking disk I/O off the event loop into a separate pool can improve throughput by an order of magnitude, while Cloudflare's measurements~\cite{cloudflare-balancing} show that the choice between a shared accept queue and per-worker private queues changes the latency distribution even with no faults present. These findings directly shape our experimental design: we must measure the no-fault latency impact of queue partitioning as a separate control before attributing any fault-condition difference to the isolation architecture.
+
+\subsection{Distributed File Systems}
+
+Octopus~\cite{lu17} is a distributed persistent-memory file system that uses RDMA to let clients bypass server-side software layers entirely. Though it shares our biological namesake, it draws a different property from the metaphor: Octopus uses the arms as an image of reach on the data path, while OctoFS uses them as an image of autonomy on the control path. Assise~\cite{anderson20} extends this line of work by maintaining client-local persistent memory as a crash-recoverable cache, reporting failover times roughly two orders of magnitude faster than Ceph and NFS. Their failover measurement methodology, defining recovery as the point where the client-observed request stream resumes, is the model for how we measure MTTR.
+
+% ============================================================
+% III. SYSTEM DESIGN
+% ============================================================
+\section{System Design}
+
+\subsection{On-Disk Format}
+
+OctoFS stores files in a single disk image with a fixed layout: a superblock at block~0, followed by a block bitmap, an inode table of 128-byte fixed-size inodes, and data blocks. Each inode supports 12 direct block pointers and one single-indirect pointer. Directories are stored as sequences of fixed-size 264-byte entries within their inode's data blocks. The root directory occupies inode~1 and is pre-allocated during \texttt{mkfs}. The format is intentionally simple: it is not intended to compete with production file systems but to provide a controlled, deterministic substrate for the fault-tolerance experiments.
+
+\subsection{Wire Protocol}
+
+All client-server communication uses a framed binary protocol over TCP. Each message consists of a 16-byte header (a 64-bit request ID, a 32-bit operation code, and a 32-bit payload length) followed by a variable-length payload. The request ID is unique per request and is echoed in the response, enabling duplicate detection. Five operations are supported: LOOKUP, READ, WRITE, CREATE, and STAT. File handles consist of an inode number and a generation counter; a stale handle (where the generation does not match the current inode) returns \texttt{ESTALE}.
+
+\subsection{Baseline Architecture}
+
+The baseline server uses a conventional thread-pool model. A fixed number of threads each call \texttt{accept()} on the listening socket. Each thread holds a client connection until it disconnects, processes requests sequentially against a shared disk image file descriptor, and uses \texttt{fcntl} advisory locking for write serialization.
+
+\subsection{Octopus Architecture}
+
+The octopus variant replaces the thread pool with a coordinator process and $N$ worker processes created with \texttt{fork()}. The coordinator accepts client connections, routes requests to workers over Unix socketpairs using a round-robin policy with client affinity, and monitors workers via \texttt{SIGCHLD} and a heartbeat-based watchdog. Each worker opens its own file descriptor to the disk image and processes requests independently.
+
+When a worker crashes, the coordinator detects it through \texttt{waitpid()}, drains any replies still in the socket buffer, consults a shared-memory duplicate reply cache (DRC) for each in-flight request, and redispatches unfinished requests to a new worker spawned in the same slot. Requests that were in progress at the time of the crash are retried with a maximum retry count to prevent a ``query of death'' from crash-looping every worker.
+
+\begin{figure}[htbp]
+\centerline{\includegraphics[width=\columnwidth]{uml_worker_crash_recovery.png}}
+\caption{Worker crash recovery sequence. The coordinator detects the crash via SIGCHLD, consults the duplicate reply cache, respawns the worker, and redispatches the pending request.}
+\label{fig:crash-recovery}
+\end{figure}
+
+% ============================================================
+% IV. RESULTS
+% ============================================================
+\section{Results}
+
+\subsection{Experimental Setup}
+
+All experiments run on a single virtual machine
+(Ubuntu 24.04.5 LTS, Linux kernel 7.0.0-43-generic, ARM64, 4~virtual CPUs, 7.7\,GiB RAM).
+Both servers use the same 32\,MB disk image (8192 blocks of 4096~bytes)
+created fresh for each trial.
+The benchmark client (\texttt{bench\_client}) is a closed-loop program
+on one TCP connection: it sends a request, waits for the reply,
+records a microsecond-resolution timestamp pair
+(wall clock for cross-process alignment, monotonic clock for latency),
+and immediately sends the next request.
+Each trial pre-creates 64 files of 4096~bytes, then issues
+20\,000 operations in one of three modes: read-only, write-only,
+or mixed (alternating write and read at offset~0).
+Every configuration runs for 5 trials; we report
+the mean and standard deviation of throughput across trials,
+and latency percentiles pooled across all successful operations.
+
+For fault-injection trials, the coordinator runs with 2~worker processes.
+A Python script monitors \texttt{/proc/<pid>/stat} to identify the worker
+that consumed the most CPU time in the preceding 0.5\,s (i.e.,\ the one
+serving the client), then sends it \texttt{SIGKILL} at 1.5\,s into a 3\,s
+mixed workload.
+We define mean time to recovery (MTTR) as the wall-clock interval from
+the kill signal to the completion of the stalled operation,
+following the client-observed resumption definition used by Assise~\cite{anderson20}.
+No requests are dropped: recovery is transparent to the client.
+
+Baseline and coordinator trials are interleaved within each run so that
+VM-level drift affects both architectures equally.
+
+\subsection{Throughput Under Normal Load}
+
+Table~\ref{tab:throughput} shows single-client throughput for both
+architectures.
+The baseline achieves 13\,000--15\,000 operations per second across all
+workload types.
+The coordinator achieves 5\,300--5\,600 ops/s, roughly 2.7$\times$ lower,
+because every request traverses a Unix socketpair between the coordinator
+and the worker process instead of being dispatched directly within a
+single address space.
+
+\begin{table}[h]
+\centering
+\caption{Single-client throughput (ops/s), 5 trials $\times$ 20\,000 ops.}
+\label{tab:throughput}
+\begin{tabular}{llrr}
+\hline
+Architecture & Workload & Mean $\pm$ SD \\
+\hline
+Baseline     & read     & 13\,267 $\pm$ 1\,998 \\
+Baseline     & write    & 14\,886 $\pm$ 1\,436 \\
+Baseline     & mixed    & 15\,145 $\pm$ 907 \\
+Coordinator  & read     &  5\,481 $\pm$ 356 \\
+Coordinator  & write    &  5\,294 $\pm$ 538 \\
+Coordinator  & mixed    &  5\,559 $\pm$ 166 \\
+\hline
+\end{tabular}
+\end{table}
+
+The coordinator's lower variance (SD 166--538 vs.\ 907--1\,998) reflects
+the fixed cost of the socketpair hop dominating the per-operation time,
+which masks the disk-level variability that the baseline exposes directly.
+
+\subsection{Tail Latency Under Normal Load}
+
+Table~\ref{tab:latency} reports latency percentiles pooled across all
+5 trials for each configuration.
+The coordinator's median latency (162--167\,$\mu$s) is roughly
+2.7$\times$ the baseline's (61--62\,$\mu$s), consistent with the
+throughput ratio.
+At the 99th percentile the gap narrows slightly: the coordinator's
+p99 of 425--528\,$\mu$s is 2.6--3.1$\times$ the baseline's
+164--278\,$\mu$s.
+The baseline's wider p99 spread and higher max values
+(e.g., 147\,913\,$\mu$s for read) indicate occasional scheduling or
+page-cache stalls that the coordinator's socketpair buffering absorbs.
+
+\begin{table}[h]
+\centering
+\caption{Latency percentiles ($\mu$s), pooled across 5 trials.}
+\label{tab:latency}
+\begin{tabular}{llrrrrr}
+\hline
+Arch.       & Mode  & p50 & p95 & p99 & Max \\
+\hline
+Baseline    & read  &  62 & 120 &  278 & 147\,913 \\
+Baseline    & write &  62 & 104 &  171 &   5\,957 \\
+Baseline    & mixed &  61 &  99 &  164 &   1\,748 \\
+Coordinator & read  & 162 & 272 &  528 &   7\,263 \\
+Coordinator & write & 167 & 278 &  512 & 119\,274 \\
+Coordinator & mixed & 164 & 253 &  425 &  17\,318 \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Recovery Time Under Fault Injection}
+
+Table~\ref{tab:mttr} shows the coordinator's recovery behavior when a
+worker is killed mid-operation.
+Across all 5 trials, mean time to recovery is
+0.83\,$\pm$\,0.38\,ms, the stalled operation completes in
+4.7--6.1$\times$ the median latency, and zero requests fail.
+In every trial exactly one request is redispatched to the
+newly spawned worker, confirming that the coordinator detects the death
+(via \texttt{SIGCHLD}/\texttt{waitpid}), respawns into the same slot,
+and re-routes the pending request within a single millisecond.
+
+\begin{table}[h]
+\centering
+\caption{MTTR under worker SIGKILL (mixed workload, 2 workers).}
+\label{tab:mttr}
+\begin{tabular}{rrrr}
+\hline
+Trial & MTTR (ms) & Stalled op ($\mu$s) & Redispatched \\
+\hline
+1 & 0.97 &  923 & 1 \\
+2 & 1.02 &  991 & 1 \\
+3 & 0.18 &  763 & 1 \\
+4 & 0.82 &  829 & 1 \\
+5 & 1.18 & 1\,022 & 1 \\
+\hline
+\multicolumn{2}{l}{Mean $\pm$ SD} & \multicolumn{2}{l}{0.83 $\pm$ 0.38\,ms} \\
+\hline
+\end{tabular}
+\end{table}
+
+The baseline has no equivalent recovery path: a segfault in any worker
+thread terminates the entire process, requiring a full server restart
+and reconnection from every client.
+
+\subsection{Write-Crash Correctness}
+
+To verify that a crash between a completed write and its reply does not
+corrupt data or duplicate the write, we use a deterministic fault
+injection mode (\texttt{OCTOFS\_FAULT=crash\_after\_write}).
+The first successful WRITE triggers \texttt{SIGKILL} in the worker after
+the \texttt{pwrite()} returns but before the response is sent.
+The coordinator detects the crash, finds the completed response in the
+shared-memory duplicate reply cache (1~cache hit, 0~redispatches),
+and returns it to the client.
+A subsequent READ of the same file returns the written data unmodified.
+The same test for CREATE confirms that a file created but not acknowledged
+is recovered via a LOOKUP fallback rather than re-created.
+
+% ============================================================
+% REFERENCES
+% ============================================================
+
+\begin{thebibliography}{00}
+
+\bibitem{sandberg85} R.~Sandberg, D.~Goldberg, S.~Kleiman, D.~Walsh, and B.~Lyon, ``Design and Implementation of the Sun Network Filesystem,'' in \emph{Proc. Summer 1985 USENIX Conf.}, Portland, OR, June 1985, pp.~119--130.
+
+\bibitem{birrell84} A.~D.~Birrell and B.~J.~Nelson, ``Implementing Remote Procedure Calls,'' \emph{ACM Trans. Comput. Syst.}, vol.~2, no.~1, pp.~39--59, Feb. 1984.
+
+\bibitem{gray85} J.~Gray, ``Why Do Computers Stop and What Can Be Done About It?'' Tandem Computers, Tech. Rep. 85.7, June 1985.
+
+\bibitem{lu17} Y.~Lu, J.~Shu, Y.~Chen, and T.~Li, ``Octopus: an RDMA-enabled Distributed Persistent Memory File System,'' in \emph{Proc. USENIX ATC~'17}, July 2017, pp.~773--785.
+
+\bibitem{anderson20} T.~E.~Anderson \emph{et al.}, ``Assise: Performance and Availability via Client-local NVM in a Distributed File System,'' in \emph{Proc. OSDI~'20}, Nov. 2020, pp.~1011--1027.
+
+\bibitem{kerrisk10} M.~Kerrisk, \emph{The Linux Programming Interface}. No Starch Press, 2010, ch.~24--26, 60.
+
+\bibitem{mckusick14} M.~K.~McKusick, G.~V.~Neville-Neil, and R.~N.~M.~Watson, \emph{The Design and Implementation of the FreeBSD Operating System}, 2nd~ed. Addison-Wesley, 2014, ch.~9, 11.
+
+\bibitem{cloudflare-balancing} M.~Majkowski, ``Why does one NGINX worker take all the load?'' Cloudflare Blog, Oct. 2017.
+
+\bibitem{nginx-threadpool} V.~Bartenev, ``Thread Pools in NGINX Boost Performance 9x!'' NGINX Blog, June 2015.
+
+\bibitem{so-reuseport} ``How do SO\_REUSEADDR and SO\_REUSEPORT differ?'' Stack Overflow, question 14388706.
+
+\bibitem{nfscache} ``nfsd\_cache\_lookup() in fs/nfsd/nfscache.c,'' Linux kernel source code.
+
+\bibitem{glusterfs-dht} ``dht\_layout\_search() in xlators/cluster/dht/src/dht-layout.c,'' GlusterFS source code.
+
+\end{thebibliography}
+
+\end{document}
