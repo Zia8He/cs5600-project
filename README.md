@@ -1,6 +1,6 @@
 # Project G.8: Concurrent File Server (OctoFS)
 
-**OctoFS** is a concurrent file server developed for CS5600 Computer Systems at Northeastern University. It explores an octopus-inspired fault-isolation architecture: a coordinator process supervises independent worker processes, so a crash in one worker is contained and recovered without stopping the others.
+OctoFS is a concurrent file server developed for CS5600 Computer Systems at Northeastern University. It implements an NFS-like protocol (LOOKUP, READ, WRITE, STAT, CREATE) over TCP, storing files in a custom disk image. The project compares two server architectures: a centralized thread-pool baseline and an octopus-inspired design where a coordinator process supervises independent worker processes, so a crash in one worker is contained and recovered without stopping the others.
 
 ## Implementation Language
 
@@ -11,8 +11,8 @@
 Requirements: Linux, `gcc`, `make`.
 
 ```bash
-make          # builds ./octofs from src/
-make clean    # removes object files and the binary
+make          # builds ./octofs and ./octofs-client
+make clean    # removes object files and binaries
 ```
 
 The build uses `-Wall -Wextra -Werror -std=c11`, so any warning fails the build.
@@ -25,86 +25,147 @@ Create a disk image (refuses to overwrite an existing file):
 ./octofs mkfs disk.img 1024          # 1024 blocks x 4096 bytes = 4 MB image
 ```
 
-Start the server with a coordinator and N worker processes (max 16):
+Start the coordinator server with N worker processes (max 16):
 
 ```bash
 ./octofs server disk.img 9000 4      # image, port, number of workers
 ```
 
-Stop it cleanly from another terminal:
-
-```bash
-kill <coordinator_pid>               # SIGTERM: coordinator stops all workers, then exits
-```
-
-To see crash recovery, kill one worker with `kill -9 <worker_pid>`; the coordinator logs the exit and respawns that worker.
-
-## Thread-Pool Baseline Server
-
-`src/baseline.c` provides a second, simpler server: a centralized
-producer/consumer thread pool. A single acceptor thread accepts connections
-and enqueues the connected sockets onto one shared, bounded FIFO; a fixed pool
-of worker threads dequeue a socket, serve it to completion, then take the
-next. When the queue is full the acceptor blocks, which applies back pressure
-instead of letting the connection queue grow uncapped. This is the baseline we
-compare the octopus architecture against.
+Start the thread-pool baseline server with N threads (max 64):
 
 ```bash
 ./octofs baseline disk.img 9000 4    # image, port, number of threads
 ```
 
-Stop it with `kill <pid>` or Ctrl-C. The threads share no per-client state:
-each connection has its own request/response buffers, and the disk image is
-opened once and shared as a single descriptor (the filesystem layer uses
-positional `pread`/`pwrite`, so concurrent threads do not corrupt the offset).
+Stop either server cleanly:
 
-## Client Wire Protocol
+```bash
+kill <pid>                           # SIGTERM: clean shutdown
+```
 
-Clients talk to the server over a TCP socket. Every message is a 16-byte header
-followed by a variable-length payload; all integers are in host byte order
-(client and server run on the same machine). The maximum payload is 4352 bytes
-(`BLOCK_SIZE + 256`).
+Run a single client operation:
+
+```bash
+./octofs-client 127.0.0.1 9000 ping
+./octofs-client 127.0.0.1 9000 create 1 1 hello.txt
+./octofs-client 127.0.0.1 9000 lookup 1 1 hello.txt
+./octofs-client 127.0.0.1 9000 write <ino> <gen> 0 "hello world"
+./octofs-client 127.0.0.1 9000 read <ino> <gen> 0 11
+./octofs-client 127.0.0.1 9000 stat <ino> <gen>
+```
+
+## Architecture
+
+### Baseline: Thread Pool (`src/baseline.c`)
+
+A single acceptor thread accepts connections and enqueues connected sockets onto a shared, bounded FIFO (capacity 256). A fixed pool of worker threads dequeue sockets and serve each connection to completion. When the queue is full the acceptor blocks, applying back pressure. All threads share a single open file descriptor to the disk image; the filesystem layer uses positional `pread`/`pwrite`, so concurrent threads do not corrupt the file offset.
+
+### Coordinator: Octopus Architecture (`src/coordinator.c`)
+
+The coordinator is the parent process. It `fork()`s N worker processes, each connected via a Unix socketpair. The coordinator accepts client connections, routes requests to workers in round-robin order, and monitors them through two mechanisms:
+
+- **SIGCHLD** for crash detection (immediate)
+- **Watchdog timer** for hang detection (2 s timeout)
+
+When a worker dies, the coordinator:
+
+1. Drains any replies still in the socket buffer.
+2. Checks the shared duplicate reply cache (DRC) for completed requests.
+3. Redispatches in-progress requests to a live worker (with a retry limit to prevent "query of death" loops).
+4. Respawns a new worker via `fork()`, with a crash-loop guard (5 rapid exits stops respawning).
+
+The DRC is a fixed-size array in `mmap(MAP_SHARED)` memory. Each worker writes its entries with atomic state transitions (EMPTY, IN\_PROGRESS, DONE), and the coordinator reads them lock-free after a crash. For CREATE operations that were in-progress when the worker died, the coordinator falls back to a LOOKUP of the same name, since the file may already exist on disk.
+
+### Filesystem (`src/fs.c`)
+
+All five operations (LOOKUP, READ, WRITE, STAT, CREATE) are fully implemented. Concurrency control uses `fcntl` advisory locks on the disk image file: shared locks for reads, exclusive locks for writes and creates. This serializes access across worker processes without shared-memory mutexes.
+
+### Networking (`src/server.c`)
+
+Socket setup, request/response framing, and dispatch logic. All sends use `MSG_NOSIGNAL` to prevent SIGPIPE from killing the process when a client disconnects. Header and payload are sent as a single `send()` call to avoid Nagle stalls.
+
+## On-Disk Format
+
+The disk image layout (defined in `src/octofs_disk.h`):
+
+| Region | Location |
+| --- | --- |
+| Superblock | Block 0 |
+| Block bitmap | Blocks 1 .. B |
+| Inode table | Blocks B+1 .. B+I |
+| Data blocks | Blocks B+I+1 .. end |
+
+Block size is 4096 bytes. Inodes are 128 bytes (32 per block) with 12 direct block pointers and 1 single-indirect pointer. Directory entries are fixed-size at 264 bytes (4 + 4 + 256). Inode 0 is reserved; inode 1 is the root directory. Each inode carries a generation counter used in file handles to detect stale references.
+
+## Wire Protocol
+
+Clients communicate over TCP. Every message is a 16-byte header followed by a variable-length payload (max 4352 bytes). All integers are in host byte order.
 
 ```
 request header (16 bytes):
-    uint64_t req_id;       // client-chosen id, echoed in the reply
-    uint32_t op;           // 1=LOOKUP  2=READ  3=WRITE  4=STAT
-    uint32_t payload_len;  // bytes following the header
+    uint64_t req_id;       // unique per request (for DRC)
+    uint32_t op;           // 1=LOOKUP 2=READ 3=WRITE 4=STAT 5=CREATE
+    uint32_t payload_len;  // bytes following this header
 
 response header (16 bytes):
-    uint64_t req_id;       // echo of the request id
+    uint64_t req_id;       // echoed from request
     uint32_t status;       // 0=OK 1=ENOTFOUND 2=EIO 3=ENOSPACE
                            // 4=EINVAL 5=ESTALE 6=ENOTDIR 7=EISDIR
-    uint32_t payload_len;  // bytes following the header
+    uint32_t payload_len;  // bytes following this header
 ```
 
-A file handle is `fhandle_t { uint32_t ino; uint32_t gen; }` (inode number plus
-generation counter). The exact struct definitions are in `src/octofs_proto.h`:
+A file handle is `fhandle_t { uint32_t ino; uint32_t gen; }`. The full struct definitions are in `src/octofs_proto.h`.
 
 | Op | Request payload | Response payload |
-|---|---|---|
-| LOOKUP (1) | `fhandle_t dir`, `uint32_t name_len`, `name_len` bytes of name | `fhandle_t fh` |
-| READ (2) | `fhandle_t fh`, `uint64_t offset`, `uint32_t length`, `uint32_t pad` | `length` bytes of file data |
-| WRITE (3) | `fhandle_t fh`, `uint64_t offset`, `uint32_t length`, `uint32_t pad`, `length` bytes of data | `uint32_t bytes_written`, `uint32_t pad` |
-| STAT (4) | `fhandle_t fh` | `struct octofs_stat_resp` (type, permissions, link_count, size, atime, mtime, ctime) |
+| --- | --- | --- |
+| CREATE (5) | `fhandle_t dir`, `uint32_t name_len`, name bytes | `fhandle_t fh` |
+| LOOKUP (1) | `fhandle_t dir`, `uint32_t name_len`, name bytes | `fhandle_t fh` |
+| READ (2) | `fhandle_t fh`, `uint64_t offset`, `uint32_t length`, pad | raw data bytes |
+| WRITE (3) | `fhandle_t fh`, `uint64_t offset`, `uint32_t length`, pad, data | `uint32_t bytes_written`, pad |
+| STAT (4) | `fhandle_t fh` | type, permissions, link\_count, size, atime, mtime, ctime |
 
-The server validates every request length before dispatch and replies
-`OCTOFS_EINVAL` to malformed requests. The filesystem operations themselves are
-still stubs in `src/fs.c` (they return `OCTOFS_EINVAL`); the networking and
-dispatch path is complete.
+## Benchmarks
 
-## Sprint 2 Status (Skeleton)
+Automated black-box benchmarks live in `benchmarks/`. See `benchmarks/README.md` for full usage.
 
-| Component | File | Owner | Status |
-|---|---|---|---|
-| On-disk format, protocol, shared API | `src/octofs_disk.h`, `src/octofs_proto.h`, `src/octofs.h` | Team (reviewed via PR) | Defined |
-| Entry point / CLI parsing | `src/main.c` | Zijuan | Working |
-| Disk image creation | `src/mkfs.c` | Xinyi | Working: superblock, block bitmap, inode table, root directory |
-| Coordinator and workers | `src/coordinator.c` | Zijuan | Working: forks workers, respawns on crash (SIGCHLD), crash-loop guard, clean shutdown on SIGTERM |
-| Sockets and request dispatch | `src/server.c` | Tyler | Socket and dispatch functions written; not yet wired into the coordinator |
-| LOOKUP / READ / WRITE / STAT | `src/fs.c` | Tyler | Stubs returning `OCTOFS_EINVAL` |
+```bash
+bash benchmarks/run_bench.sh [TRIALS] [OPS] [CLIENT_COUNTS]
+bash benchmarks/run_fault.sh [TRIALS]
+bash benchmarks/run_integrity.sh
+python3 benchmarks/analyze.py [RUN_DIR]
+```
 
-Sprint 3 will connect the network path to the workers, implement the four operations, and add the duplicate reply cache and heartbeat detection.
+### Concurrent Performance
+
+150 trials across both architectures, 1 to 16 concurrent clients, 18.6 million total operations. Both architectures use 4 workers, 32 MiB image, 4096-byte operations, 64 shared files. 5 trials per configuration with mean and standard deviation.
+
+The baseline peaks at 418k ops/s (4 clients, read) due to its lightweight in-process dispatch. The coordinator peaks at 130k ops/s (16 clients, write), limited by the inter-process socketpair hop and fcntl lock serialization.
+
+### Fault Injection and MTTR
+
+5 trials with 2 coordinator workers; worker SIGKILL at 1.5 s into a 3 s mixed workload.
+
+MTTR: 0.83 +/- 0.38 ms (sub-millisecond recovery). All trials: 0 failed operations, 1 request redispatched per trial. The baseline has no equivalent: a thread crash terminates the entire process.
+
+### Deterministic Crash Tests
+
+`OCTOFS_FAULT=crash_after_write`: worker killed after `pwrite()` but before reply. Coordinator returns cached reply via DRC (1 hit). Data verified correct, written exactly once.
+
+`OCTOFS_FAULT=crash_after_create`: worker killed after file creation but before reply. Coordinator recovers via LOOKUP fallback. File created exactly once.
+
+### Concurrent Write Integrity
+
+Tested both architectures with 1, 2, 4, 8, and 16 concurrent clients using distinct byte patterns. 12,400 writes, 12,400 immediate read checks, 72 final read checks. No data corruption detected.
+
+### Evaluation Environment
+
+| Spec | Value |
+| --- | --- |
+| Architecture | ARM64 (aarch64) |
+| CPU | Apple, 4 virtual CPUs |
+| Memory | 7.7 GiB |
+| OS | Ubuntu 24.04.5 LTS |
+| Kernel | 7.0.0-43-generic |
 
 ## Research Objectives
 
@@ -114,13 +175,13 @@ We compare a centralized thread-pool baseline against the octopus architecture u
 - **P99 Latency:** 99th percentile response time, measured with and without faults.
 - **Throughput:** requests per second before, during, and after a fault.
 
-The refined hypothesis and the reasoning behind it are in the Research Extension Update at the top of [docs/bibliography.md](docs/bibliography.md).
+The refined hypothesis and reasoning are in the Research Extension Update at the top of docs/bibliography.md.
 
 ## Open-Source Code and AI Tools
 
 No third-party open-source code is included in this repository. Design ideas drawn from existing systems (NFS, the Linux `nfsd` duplicate reply cache, GlusterFS) are cited in the bibliography.
 
-We used AI assistants (Claude, ChatGPT) for explaining concepts, verifying citations, drafting and reviewing code. All AI-assisted code was reviewed and tested by the team before merging. Individual reflections are in [docs/ai-reflections.md](docs/ai-reflections.md).
+We used AI assistants (Claude, ChatGPT) for explaining concepts, verifying citations, drafting and reviewing code. All AI-assisted code was reviewed and tested by the team before merging. Individual reflections are in docs/ai-reflections.md.
 
 ## Contribution Tracker
 
@@ -128,16 +189,26 @@ We used AI assistants (Claude, ChatGPT) for explaining concepts, verifying citat
 
 ## Deliverables
 
-**Sprint 2**
+### Sprint 3
 
-- [Annotated Bibliography and Research Extension Update](docs/bibliography.md)
-- [AI Reflection Log](docs/ai-reflections.md)
-- Updated UML sequence diagrams: [Normal READ](docs/uml_normal_read_flow.png), [Worker crash recovery](docs/uml_worker_crash_recovery.png), [WRITE crash with reply-cache hit](docs/uml_write_crash_cache_hit.png)
+- Functional base system: all five operations (LOOKUP, READ, WRITE, STAT, CREATE) implemented and tested
+- Benchmark scripts and raw data in `benchmarks/`
+- Paper draft (LaTeX source and PDF) in `docs/`
+- AI Reflection Log with Sprint 3 entries
+- Release tag: `v0.3-sprint3`
+
+### Sprint 2
+
+- Annotated Bibliography and Research Extension Update
+- AI Reflection Log
+- Updated UML sequence diagrams: Worker crash recovery, WRITE crash with reply-cache hit
 - Skeleton code in `src/`
+- Release tag: `v0.2-sprint2`
 
-**Sprint 1**
+### Sprint 1
 
-- Team Bio: team member backgrounds, responsibilities, individual project goals, and learning objectives
-- Executive Summary & Research Proposal (PDF)
-- Exploration: [NFS and SMB](docs/exploration.md), [GlusterFS](docs/glusterfs_exploration.md), [CephFS](docs/cephfs_exploration.md), [Comparative Analysis](docs/exploration_analysis.md)
+- Team Bio (PDF)
+- Executive Summary and Research Proposal (PDF)
+- Exploration: NFS and SMB, GlusterFS, CephFS, Comparative Analysis
 - UML sequence diagrams: READ, WRITE, Fault Recovery
+- Release tag: `v0.1-sprint1`
