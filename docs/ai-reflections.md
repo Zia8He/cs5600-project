@@ -43,7 +43,8 @@ During Sprint 3, I used AI like Claude and GPT to assist with filesystem impleme
 
 Based on feedback from my teammates, I improved the locking mechanism and fixed an inode allocation issue. I also used AI to assist with throughput and latency analysis and generate performance graphs.
 
-However, AI suggestions were not always consistent with the project requirements, particularly regarding raw data storage. I reviewed the suggestions, tested the code on our Ubuntu VM, and verified the experimental results. This sprint reinforced the importance of independent judgment, thorough testing, and careful verification when using AI for software development.
+However, AI suggestions were not always consistent with the project requirements, particularly regarding raw data storage. 
+For example, AI initially suggested committing only the benchmark summaries and figures to avoid storing large raw CSV files in GitHub. However, the Sprint 3 requirements explicitly required raw trial data, so I corrected this by adding all 150 raw benchmark CSV files under `benchmarks/trials/`. As a result, I reviewed the suggestions, tested the code on our Ubuntu VM, and verified the experimental results. This sprint reinforced the importance of independent judgment, thorough testing, and careful verification when using AI for software development.
 
 
 
