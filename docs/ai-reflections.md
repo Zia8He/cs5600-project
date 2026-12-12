@@ -46,8 +46,21 @@ Based on feedback from my teammates, I improved the locking mechanism and fixed 
 However, AI suggestions were not always consistent with the project requirements, particularly regarding raw data storage. 
 For example, AI initially suggested committing only the benchmark summaries and figures to avoid storing large raw CSV files in GitHub. However, the Sprint 3 requirements explicitly required raw trial data, so I corrected this by adding all 150 raw benchmark CSV files under `benchmarks/trials/`. As a result, I reviewed the suggestions, tested the code on our Ubuntu VM, and verified the experimental results. This sprint reinforced the importance of independent judgment, thorough testing, and careful verification when using AI for software development.
 
+## Cumulative AI Reflection
 
+### Xinyi Jiang
 
+Throughout the four sprints of the OctoFS project, I used ChatGPT and Claude to support technical learning, software development, testing, and documentation.
+
+During Sprint 1, I used AI to explore research ideas, understand filesystem concepts, and evaluate potential system designs.
+
+During Sprint 2, AI helped me understand technical literature, clarify unfamiliar concepts, and review my work. I compared AI suggestions with course materials and project requirements before making decisions.
+
+During Sprint 3, AI assisted with filesystem implementation, debugging, concurrency testing, and performance benchmarking. It also helped automate experiments and generate performance graphs. However, AI initially suggested committing only benchmark summaries and figures instead of raw CSV files. This conflicted with the project requirements. After receiving teammate feedback, I corrected this by committing all 150 raw benchmark CSV files. I also verified implementation changes through testing on Ubuntu.
+
+During Sprint 4, I used AI to revise the Related Work, System Design, and Conclusion sections of our final paper. I reviewed technical descriptions and experimental results to ensure accuracy. For example, I reported the average recovery time of 0.83 ms rather than claiming that every recovery completed within 1 ms.
+
+Overall, AI improved my efficiency and technical understanding throughout the project. However, this experience reinforced the importance of independent judgment, teammate feedback, and thorough verification. AI should serve as a supportive tool rather than a replacement for critical thinking and independent problem-solving.
 
 
 
