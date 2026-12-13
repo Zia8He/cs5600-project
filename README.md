@@ -195,6 +195,17 @@ We used AI assistants (Claude, ChatGPT) for explaining concepts, verifying citat
 
 ## Deliverables
 
+### Sprint 4
+
+- Research extension: the coordinator-worker architecture in `src/coordinator.c`
+  (implemented in Sprint 3; `src/baseline.c` is the base system), plus the
+  `hang_on_read` fault-injection switch added in Sprint 4
+- Baseline fault MTTR and hang recovery experiments:
+  `benchmarks/run_fault_baseline.sh`, `benchmarks/run_hang.sh`
+- Final paper: `docs/paper-final.pdf`
+- Cumulative AI reflections: `docs/ai-reflections.md`
+- Release tag: `v1.0-final`
+
 ### Sprint 3
 
 - Functional base system: all five operations (LOOKUP, READ, WRITE, STAT, CREATE) implemented and tested
