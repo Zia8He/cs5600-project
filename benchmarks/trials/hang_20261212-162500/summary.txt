@@ -1,0 +1,30 @@
+hang_t1:
+  ops 14883, failed 0, slowest op #5705: 2033.0 ms
+  worker 1 (pid 6301): injected hang on READ
+  [   3531 ms] coordinator: worker 1 (pid 6301) made no progress for 2029 ms, killing it
+  [   3533 ms] coordinator: worker 1 recovery: 0 reply-cache hit(s), 1 request(s) redispatched
+  [   5165 ms] coordinator: stats: requests=15075 crashes=1 respawns=1 cache_hits=0 redispatched=1 hang_kills=1
+hang_t2:
+  ops 16994, failed 0, slowest op #7819: 2048.4 ms
+  worker 1 (pid 6323): injected hang on READ
+  [   3548 ms] coordinator: worker 1 (pid 6323) made no progress for 2046 ms, killing it
+  [   3549 ms] coordinator: worker 1 recovery: 0 reply-cache hit(s), 1 request(s) redispatched
+  [   5167 ms] coordinator: stats: requests=17186 crashes=1 respawns=1 cache_hits=0 redispatched=1 hang_kills=1
+hang_t3:
+  ops 17076, failed 0, slowest op #7893: 2049.8 ms
+  worker 1 (pid 6342): injected hang on READ
+  [   3547 ms] coordinator: worker 1 (pid 6342) made no progress for 2045 ms, killing it
+  [   3551 ms] coordinator: worker 1 recovery: 0 reply-cache hit(s), 1 request(s) redispatched
+  [   5163 ms] coordinator: stats: requests=17268 crashes=1 respawns=1 cache_hits=0 redispatched=1 hang_kills=1
+hang_t4:
+  ops 16729, failed 0, slowest op #7869: 2068.9 ms
+  worker 1 (pid 6361): injected hang on READ
+  [   3567 ms] coordinator: worker 1 (pid 6361) made no progress for 2065 ms, killing it
+  [   3570 ms] coordinator: worker 1 recovery: 0 reply-cache hit(s), 1 request(s) redispatched
+  [   5164 ms] coordinator: stats: requests=16921 crashes=1 respawns=1 cache_hits=0 redispatched=1 hang_kills=1
+hang_t5:
+  ops 16943, failed 0, slowest op #7857: 2067.5 ms
+  worker 1 (pid 6381): injected hang on READ
+  [   3565 ms] coordinator: worker 1 (pid 6381) made no progress for 2063 ms, killing it
+  [   3568 ms] coordinator: worker 1 recovery: 0 reply-cache hit(s), 1 request(s) redispatched
+  [   5176 ms] coordinator: stats: requests=17135 crashes=1 respawns=1 cache_hits=0 redispatched=1 hang_kills=1

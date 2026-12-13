@@ -13,8 +13,11 @@ started from any directory; they change to the repo root themselves.
 | `common.sh` | Shared shell helpers: build, start/stop a server, run the client |
 | `run_bench.sh` | No-fault runs: both servers x workloads x client counts x trials |
 | `run_fault.sh` | Fault runs: kills the coordinator worker serving the client, mid-run |
+| `run_fault_baseline.sh` | Fault runs for the baseline: SIGKILL, supervisor restart, client reconnect |
+| `run_hang.sh` | Hang runs: a coordinator worker stops responding; the watchdog recovers it |
 | `inject_fault.py` | Finds the busy worker (CPU time from `/proc`) and SIGKILLs it at a fixed time |
 | `analyze.py` | Throughput, latency percentiles and MTTR for one run directory |
+| `make_figures.py` | Paper figures (fault timeline, clients served, concurrency) from the raw CSVs |
 | `trials/` | Raw data; every script invocation gets its own subdirectory |
 
 ## Requirements
@@ -43,7 +46,8 @@ benchmarks/bench_client -m mixed -n 20000 -f 64 127.0.0.1 9000 > out.csv
 
 Client options: `-m setup|read|write|mixed`, `-f` number of files,
 `-s` bytes per operation (1 to 4096), `-n` number of operations,
-`-d` run for a number of seconds instead.
+`-d` run for a number of seconds instead, `-r` reconnect and retry after a
+lost connection (baseline fault runs).
 
 ## Workloads
 
@@ -82,6 +86,19 @@ Client options: `-m setup|read|write|mixed`, `-f` number of files,
 CSV columns: `op,type,start_us,latency_us,status`. `start_us` is wall-clock
 time (CLOCK_REALTIME) so it can be compared with the kill time.
 
+
+## Single-Client Benchmark (Tables I and II)
+
+    python3 benchmarks/analyze.py benchmarks/trials/bench_20261130-122754
+
+- 5 trials x 3 workloads x 2 architectures, one client, 20,000 operations
+  per trial.
+- Latency percentiles pool the operations of all five trials (nearest
+  rank); throughput is mean +/- sample standard deviation across trials.
+- Output: trials/results/bench_analysis.txt
+- This run was recorded with an earlier version of run_bench.sh, whose file
+  names have no `_c1`. `bash benchmarks/run_bench.sh 5 20000 1` repeats it
+  with the current script; analyze.py reads both name formats.
 
 ## Concurrent Benchmark
 
@@ -129,7 +146,7 @@ time (CLOCK_REALTIME) so it can be compared with the kill time.
 - Worker SIGKILL at 1.5 s into a 3 s run via inject_fault.py.
 - MTTR: 0.83 +/- 0.38 ms (sub-millisecond recovery).
 - All 5 trials: 0 failed operations, 1 request redispatched per trial.
-- Baseline has no equivalent: a thread crash terminates the entire process.
+- For the baseline under the same fault, see the next section.
 
 ## Deterministic Crash Tests
 
@@ -141,9 +158,52 @@ time (CLOCK_REALTIME) so it can be compared with the kill time.
 - crash_after_create: worker killed after file creation but before reply.
   Coordinator recovers via LOOKUP fallback. File created exactly once.
   
+## Baseline Fault Injection and MTTR
+
+    bash benchmarks/run_fault_baseline.sh 5
+    python3 benchmarks/analyze.py benchmarks/trials/fault_base_20261212-162428
+    bash benchmarks/run_fault.sh 5
+    python3 benchmarks/analyze.py benchmarks/trials/fault_20261212-162444
+
+- Same workload, kill time and MTTR definition as the coordinator fault
+  runs: mixed, 3 s, SIGKILL at 1.5 s, 2 threads, one client.
+- A thread cannot be killed alone: SIGKILL sent to any thread, or a fatal
+  signal such as SIGSEGV raised in one, ends the whole process. The fault
+  is therefore a SIGKILL of the baseline process.
+- A supervisor loop restarts the baseline at once and keeps the image, so
+  the MTTR is a lower bound for a real process manager.
+- `bench_client -r` reconnects and retries the interrupted operation. File
+  handles stay valid across the restart because the protocol is stateless.
+- The coordinator fault run was repeated right after the baseline run, on
+  the same VM, so the two can be compared directly.
+
+| Run | MTTR (5 trials) | Range | Failed ops | Per trial |
+|---|---|---|---|---|
+| Baseline, fault_base_20261212-162428 | 3.31 +/- 0.34 ms | 3.09 to 3.91 ms | 0 | 1 restart, 1 client reconnect |
+| Coordinator, fault_20261212-162444 | 0.96 +/- 0.33 ms | 0.72 to 1.53 ms | 0 | 1 request redispatched |
+
+## Hang Recovery
+
+    bash benchmarks/run_hang.sh 5
+
+- Coordinator with 2 workers and `OCTOFS_FAULT=hang_on_read`: the worker
+  serving the client stops responding, but stays alive, at its first READ
+  1.5 s after it started.
+- The watchdog (checked every 100 ms, 2 s timeout) kills it, and the READ
+  is redispatched to the respawned worker.
+- Results (hang_20261212-162500): in all 5 trials the watchdog killed the
+  worker 2029 to 2065 ms after its oldest request was sent, the slowest
+  client operation took 2033.0 to 2068.9 ms, 1 request was redispatched,
+  and no operation failed.
+- Per-trial summary in `trials/hang_20261212-162500/summary.txt`.
+
 ## Submitted Raw Data and Results
 
+- Raw single-client data: benchmarks/trials/bench_20261130-122754/
 - Raw benchmark data: benchmarks/trials/bench_20261130-122750/
+- Raw baseline fault data: benchmarks/trials/fault_base_20261212-162428/
+- Raw coordinator fault data, repeat: benchmarks/trials/fault_20261212-162444/
+- Raw hang data: benchmarks/trials/hang_20261212-162500/
 - Raw integrity logs: benchmarks/trials/integrity_20261130-123749/
 - Published summaries and figures: benchmarks/results/concurrency/
 - Raw fault data: benchmarks/trials/fault_20261130-122915/
@@ -160,5 +220,9 @@ Generated summaries and figures are stored under benchmarks/results/.
 
 To reproduce the analysis:
 
+    python3 benchmarks/analyze.py benchmarks/trials/bench_20261130-122754
     python3 benchmarks/analyze.py benchmarks/trials/bench_20261130-122750
     python3 benchmarks/analyze.py benchmarks/trials/fault_20261130-122915
+    python3 benchmarks/analyze.py benchmarks/trials/fault_base_20261212-162428
+    python3 benchmarks/analyze.py benchmarks/trials/fault_20261212-162444
+    cat benchmarks/trials/hang_20261212-162500/summary.txt

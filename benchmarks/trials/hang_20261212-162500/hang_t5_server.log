@@ -1,0 +1,10 @@
+[      2 ms] coordinator: worker 0 started (pid 6380)
+[      2 ms] coordinator: worker 1 started (pid 6381)
+[      2 ms] coordinator: serving /tmp/octofs_hang.img on port 9302 with 2 workers
+worker 1 (pid 6381): injected hang on READ
+[   3565 ms] coordinator: worker 1 (pid 6381) made no progress for 2063 ms, killing it
+[   3567 ms] coordinator: worker 1 (pid 6381) killed by signal 9
+[   3568 ms] coordinator: worker 1 started (pid 6386)
+[   3568 ms] coordinator: worker 1 recovery: 0 reply-cache hit(s), 1 request(s) redispatched
+[   5164 ms] coordinator: shutting down
+[   5176 ms] coordinator: stats: requests=17135 crashes=1 respawns=1 cache_hits=0 redispatched=1 hang_kills=1

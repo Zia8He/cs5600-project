@@ -1,0 +1,3 @@
+baseline: 2 threads serving /tmp/octofs_fault_base.img on port 9301 (shared bounded queue, capacity 256)
+supervisor: baseline exited, restarting
+baseline: 2 threads serving /tmp/octofs_fault_base.img on port 9301 (shared bounded queue, capacity 256)

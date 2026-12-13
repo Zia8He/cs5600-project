@@ -6,9 +6,13 @@ Usage: python3 benchmarks/analyze.py [RUN_DIR]
 RUN_DIR defaults to the most recently modified directory under
 benchmarks/trials/.
 
-No-fault runs (run_bench.sh): for each architecture and workload, latency
-statistics over all successful operations of all trials, and throughput as
-mean +/- stdev across trials.
+No-fault runs (run_bench.sh): throughput per trial is successful ops /
+(last completion - first start).  A single-client run (every file has one
+client, as for Tables I and II) prints latency percentiles over the
+operations of all trials pooled together and throughput as mean +/- stdev
+across trials.  A run with several client counts (Table III) computes the
+statistics per trial, reports their mean +/- stdev, and writes summary.csv
+and figures under benchmarks/results/<run>/.
 
 Fault runs (run_fault.sh): MTTR per trial, then mean +/- stdev.  The kill
 stalls one operation: the one in flight at the kill, or, if its reply was
@@ -18,6 +22,10 @@ MTTR = its completion time - the kill time.  inject_fault.py only kills a
 worker that used CPU in the last 0.5 s, i.e. the one serving the client,
 so every trial counts.  The coordinator's recovery line (reply-cache hits,
 redispatched requests) is printed next to each trial for reference.
+
+Baseline fault runs (run_fault_baseline.sh) use the same files and the same
+MTTR definition; instead of the recovery line, the number of supervisor
+restarts is printed.
 """
 
 import csv
@@ -31,6 +39,8 @@ import sys
 TRIALS_ROOT = "benchmarks/trials"
 RECOVERY_RE = re.compile(r"recovery: (\d+) reply-cache hit\(s\), "
                          r"(\d+) request\(s\) redispatched")
+RESTART_MSG = "supervisor: baseline exited, restarting"
+ARCH_NAMES = {"base": "baseline", "coord": "coordinator"}
 
 
 def load(path):
@@ -51,6 +61,40 @@ def mean_sd(vals):
     return statistics.mean(vals), sd
 
 
+def pooled(groups):
+    """Single-client runs: percentiles over all trials' operations pooled."""
+    print("No-fault runs (latency in us, nearest-rank percentiles)")
+    print(f"{'arch':<12}{'mode':<6}{'trials':>7}  {'ops/s mean +/- sd':<17}"
+          f"{'mean':>10}{'p50':>7}{'p95':>7}{'p99':>7}{'max':>8}")
+    for arch in ("base", "coord"):
+        for mode in ("read", "write", "mixed"):
+            paths = groups.get((arch, mode, 1))
+            if not paths:
+                continue
+            rates, lats = [], []
+            for path in sorted(paths):
+                rows = load(path)
+                ok = [l for _, l, st in rows if st == 0]
+                if not ok:
+                    continue
+                span = (max(s + l for s, l, _ in rows) -
+                        min(s for s, _, _ in rows))
+                if span <= 0:
+                    continue
+                rates.append(len(ok) * 1e6 / span)
+                lats.extend(ok)
+            if not rates:
+                continue
+            lats.sort()
+            m, sd = mean_sd(rates)
+            ops = f"{m:.0f} +/- {sd:.0f}"
+            print(f"{ARCH_NAMES[arch]:<12}{mode:<6}{len(rates):>7}  "
+                  f"{ops:<17}{statistics.mean(lats):>10.0f}"
+                  f"{pct(lats, 50):>7}{pct(lats, 95):>7}{pct(lats, 99):>7}"
+                  f"{lats[-1]:>8}")
+    print()
+
+
 
 def summarize(run_dir):
     groups = {}
@@ -68,6 +112,10 @@ def summarize(run_dir):
 
     if not groups:
         return False
+
+    if all(clients == 1 for _, _, clients in groups):
+        pooled(groups)
+        return True
 
     import matplotlib
     matplotlib.use("Agg")
@@ -234,7 +282,7 @@ def fault(run_dir):
     if not paths:
         return False
 
-    print("Fault runs (worker SIGKILLed mid-run)")
+    print("Fault runs (SIGKILL mid-run)")
     mttrs = []
     for path in paths:
         name = os.path.basename(path)[:-4]
@@ -261,11 +309,17 @@ def fault(run_dir):
         try:
             with open(path[:-4] + "_server.log") as f:
                 rec = RECOVERY_RE.search(f.read())
+            server = (f"{rec.group(1)} reply-cache hit(s), {rec.group(2)} "
+                      "redispatched" if rec else
+                      "no request had been sent to the killed worker")
         except OSError:
-            rec = None
-        server = (f"{rec.group(1)} reply-cache hit(s), {rec.group(2)} "
-                  "redispatched" if rec else
-                  "no request had been sent to the killed worker")
+            # run_fault_baseline.sh: no coordinator, count supervisor restarts
+            try:
+                with open(path[:-4] + "_baseline.log") as f:
+                    restarts = f.read().count(RESTART_MSG)
+                server = f"baseline restarted {restarts} time(s)"
+            except OSError:
+                server = "no server log"
         print(f"  {name}: MTTR {mttr / 1000:.2f} ms (stalled op {l} us = "
               f"{l / max(med, 1):.1f}x median {med} us; server: {server}; "
               f"failed ops {errors})")
