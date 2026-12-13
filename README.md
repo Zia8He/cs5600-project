@@ -131,6 +131,8 @@ Automated black-box benchmarks live in `benchmarks/`. See `benchmarks/README.md`
 ```bash
 bash benchmarks/run_bench.sh [TRIALS] [OPS] [CLIENT_COUNTS]
 bash benchmarks/run_fault.sh [TRIALS]
+bash benchmarks/run_fault_baseline.sh [TRIALS]
+bash benchmarks/run_hang.sh [TRIALS]
 bash benchmarks/run_integrity.sh
 python3 benchmarks/analyze.py [RUN_DIR]
 ```
@@ -145,7 +147,9 @@ The baseline peaks at 418k ops/s (4 clients, read) due to its lightweight in-pro
 
 5 trials with 2 coordinator workers; worker SIGKILL at 1.5 s into a 3 s mixed workload.
 
-MTTR: 0.83 +/- 0.38 ms (sub-millisecond recovery). All trials: 0 failed operations, 1 request redispatched per trial. The baseline has no equivalent: a thread crash terminates the entire process.
+MTTR: 0.83 +/- 0.38 ms (sub-millisecond recovery). All trials: 0 failed operations, 1 request redispatched per trial.
+
+Under the same fault on the same VM, the baseline (whole process killed, restarted at once by a supervisor loop, client reconnects and retries) recovered in 3.31 +/- 0.34 ms, and a repeated coordinator run in 0.96 +/- 0.33 ms, both with 0 failed operations. A hang test (worker stops responding; watchdog with 2 s timeout) recovered in 2029 to 2065 ms with 0 failed operations. Details in `benchmarks/README.md`.
 
 ### Deterministic Crash Tests
 
@@ -159,13 +163,15 @@ Tested both architectures with 1, 2, 4, 8, and 16 concurrent clients using disti
 
 ### Evaluation Environment
 
-| Spec | Value |
-| --- | --- |
-| Architecture | ARM64 (aarch64) |
-| CPU | Apple, 4 virtual CPUs |
-| Memory | 7.7 GiB |
-| OS | Ubuntu 24.04.5 LTS |
-| Kernel | 7.0.0-43-generic |
+The runs were collected on two VMs: VM A (Zijuan) for the single-client, fault and hang runs, and VM B (Xinyi) for the concurrency and integrity runs. Baseline and coordinator are compared only within a run. `benchmarks/README.md` lists which run came from which VM.
+
+| Spec | VM A (Zijuan) | VM B (Xinyi) |
+| --- | --- | --- |
+| Architecture | ARM64 (aarch64) | ARM64 (aarch64) |
+| CPU | Apple, 6 virtual CPUs | Apple, 4 virtual CPUs |
+| Memory | 7.7 GiB | 7.7 GiB |
+| OS | Ubuntu 24.04.5 LTS | Ubuntu 24.04.5 LTS |
+| Kernel | 7.0.0-44-generic | 7.0.0-43-generic |
 
 ## Research Objectives
 
