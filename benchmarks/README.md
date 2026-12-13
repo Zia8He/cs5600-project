@@ -133,14 +133,14 @@ within a run, never across runs.
 
 | Run | VM | Used for |
 |---|---|---|
-| bench_20261130-122754 | A (Zijuan) | Single-client throughput and latency (Tables I and II) |
-| fault_20261130-122915 | A (Zijuan) | Coordinator MTTR, first measurement (Fig. 4) |
-| fault_base_20261212-162428 | A (Zijuan) | Baseline MTTR |
-| fault_20261212-162444 | A (Zijuan) | Coordinator MTTR, repeated right after the baseline run |
-| hang_20261212-162500 | A (Zijuan) | Hang recovery |
-| bench_20261130-122654, fault_20261130-122702 | A (Zijuan) | Trial runs, not used in the paper |
-| bench_20261130-122750 | B (Xinyi) | Concurrency (Table III, Figs. 2 and 3) |
-| integrity_20261130-123749 | B (Xinyi) | Concurrent write integrity |
+| bench_20261130-122754 | A&nbsp;(Zijuan) | Single-client throughput and latency (Tables I and II) |
+| fault_20261130-122915 | A&nbsp;(Zijuan) | Coordinator MTTR, first measurement (Table IV, Fig. 3) |
+| fault_base_20261212-162428 |A&nbsp;(Zijuan) | Baseline MTTR (Table IV) |
+| fault_20261212-162444 | A&nbsp;(Zijuan) | Coordinator MTTR, repeated right after the baseline run (Table IV)|
+| hang_20261212-162500 | A&nbsp;(Zijuan) | Hang recovery (Section V-F)|
+| bench_20261130-122654, fault_20261130-122702 | A&nbsp;(Zijuan) | Trial runs, not used in the paper |
+| bench_20261130-122750 | B&nbsp;(Xinyi) | Concurrency (Table III, Figs. 1 and 2) |
+| integrity_20261130-123749 | B&nbsp;(Xinyi) | Concurrent write integrity (Section V-D)|
 
 Directory names use each VM's local time zone (A: UTC-8, B: UTC-5), so
 names from different VMs cannot be compared with each other. For the same
