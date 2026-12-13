@@ -37,6 +37,8 @@
 #define CLIENT_SNDTIMEO_MS 100  /* drop clients that stop reading       */
 #define MAX_RETRIES       1     /* re-runs allowed for a request that   */
                                 /* was IN_PROGRESS when a worker died   */
+#define HANG_FAULT_DELAY_MS 1500 /* OCTOFS_FAULT=hang_on_read: hang at  */
+                                /* the first READ after this long       */
 
 #define HDR_SIZE  sizeof(struct octofs_req_hdr)
 #define FRAME_MAX (HDR_SIZE + OCTOFS_MAX_PAYLOAD)
@@ -436,6 +438,8 @@ static void worker_main(int wi, int sock)
     const char *fault = getenv("OCTOFS_FAULT");
     int crash_after_write  = fault && strcmp(fault, "crash_after_write") == 0;
     int crash_after_create = fault && strcmp(fault, "crash_after_create") == 0;
+    int hang_on_read       = fault && strcmp(fault, "hang_on_read") == 0;
+    int64_t worker_t0 = now_ms();
 
     static struct octofs_req_hdr req;
     static struct octofs_resp_hdr resp;
@@ -451,6 +455,22 @@ static void worker_main(int wi, int sock)
         __atomic_store_n(&e->state, DRC_EMPTY, __ATOMIC_RELEASE);
         e->tag = req.req_id;
         __atomic_store_n(&e->state, DRC_IN_PROGRESS, __ATOMIC_RELEASE);
+
+        /*
+         * Fault injection for the watchdog: stop responding, but stay
+         * alive, at the first READ HANG_FAULT_DELAY_MS after this worker
+         * started.  The cache entry stays IN_PROGRESS, so once the
+         * watchdog kills this worker the READ is redispatched once.
+         * fault_fired keeps the replacement worker from hanging again.
+         */
+        if (hang_on_read && req.op == OCTOFS_READ &&
+            now_ms() - worker_t0 >= HANG_FAULT_DELAY_MS &&
+            !__atomic_exchange_n(&shm->fault_fired, 1, __ATOMIC_ACQ_REL)) {
+            fprintf(stderr, "worker %d (pid %d): injected hang on READ\n",
+                    wi, getpid());
+            for (;;)
+                pause();
+        }
 
         octofs_dispatch(img_fd, &req, req_payload, &resp,
                         resp_payload, sizeof(resp_payload));

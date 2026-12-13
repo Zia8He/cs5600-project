@@ -1,0 +1,1 @@
+bench: 46043 ops in 3.000 s = 15347.5 ops/sec (mode=mixed size=4096 files=64 errors=0) reconnects=1

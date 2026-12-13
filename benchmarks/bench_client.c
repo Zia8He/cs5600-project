@@ -17,6 +17,8 @@
  *   -s BYTES  bytes per read/write, 1..4096 (default: 4096)
  *   -n OPS    number of operations (default: 1000)
  *   -d SECS   run for SECS seconds instead of OPS operations
+ *   -r        on a lost connection, reconnect and retry the operation
+ *             (fault runs against a server that is restarted)
  *
  * "setup" creates the files and writes BYTES bytes to each one; run it
  * once on a fresh image before read, write or mixed, with the same -f.
@@ -44,6 +46,7 @@
 #include "octofs_proto.h"
 
 #define HDR_SIZE sizeof(struct octofs_req_hdr)
+#define RECONNECT_LIMIT_US (10 * 1000000LL)   /* -r gives up after 10 s */
 
 static uint64_t next_req_id = 1;
 static char resp_buf[OCTOFS_MAX_PAYLOAD];
@@ -66,7 +69,7 @@ static int parse_int(const char *s, long min, long max, int *out)
     return 0;
 }
 
-static int do_connect(const char *host, int port)
+static int do_connect(const char *host, int port, int quiet)
 {
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
@@ -85,7 +88,8 @@ static int do_connect(const char *host, int port)
     int one = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        perror("connect");
+        if (!quiet)
+            perror("connect");
         close(fd);
         return -1;
     }
@@ -187,7 +191,7 @@ static void usage(const char *prog)
 {
     fprintf(stderr,
             "usage: %s [-m setup|read|write|mixed] [-f files] [-s bytes]\n"
-            "          [-n ops | -d seconds] <host> <port>\n", prog);
+            "          [-n ops | -d seconds] [-r] <host> <port>\n", prog);
     exit(1);
 }
 
@@ -195,8 +199,9 @@ int main(int argc, char *argv[])
 {
     const char *mode = "read";
     int files = 64, size = BLOCK_SIZE, ops = 1000, secs = 0, port, opt;
+    int reconnect = 0;
 
-    while ((opt = getopt(argc, argv, "m:f:s:n:d:")) != -1) {
+    while ((opt = getopt(argc, argv, "m:f:s:n:d:r")) != -1) {
         int bad = 0;
         switch (opt) {
         case 'm': mode = optarg; break;
@@ -204,6 +209,7 @@ int main(int argc, char *argv[])
         case 's': bad = parse_int(optarg, 1, BLOCK_SIZE, &size); break;
         case 'n': bad = parse_int(optarg, 1, 100000000, &ops); break;
         case 'd': bad = parse_int(optarg, 1, 3600, &secs); break;
+        case 'r': reconnect = 1; break;
         default:  bad = 1; break;
         }
         if (bad)
@@ -218,7 +224,8 @@ int main(int argc, char *argv[])
     if (!is_setup && !reads && !writes)
         usage(argv[0]);
 
-    int fd = do_connect(argv[optind], port);
+    const char *host = argv[optind];
+    int fd = do_connect(host, port, 0);
     if (fd < 0)
         return 1;
 
@@ -262,7 +269,8 @@ int main(int argc, char *argv[])
     printf("op,type,start_us,latency_us,status\n");
     int64_t t_begin = clock_us(CLOCK_MONOTONIC);
     int64_t deadline = t_begin + (int64_t)secs * 1000000;
-    int done = 0, errors = 0, lost = 0;
+    int done = 0, errors = 0, lost = 0, reconnects = 0;
+    const struct timespec retry_gap = { 0, 200 * 1000 };   /* 200 us */
 
     for (int i = 0;
          secs > 0 ? clock_us(CLOCK_MONOTONIC) < deadline : i < ops; i++) {
@@ -273,6 +281,33 @@ int main(int argc, char *argv[])
         int64_t t0 = clock_us(CLOCK_MONOTONIC);
         int rc = is_write ? do_write(fd, h, data, (uint32_t)size)
                           : do_read(fd, h, (uint32_t)size);
+        if (rc < 0 && reconnect) {
+            /*
+             * The server is gone.  Reconnect and retry this operation
+             * until it succeeds.  File handles stay valid across a server
+             * restart (the protocol is stateless), so no new LOOKUP is
+             * needed.  The row's latency then covers the whole outage.
+             */
+            int64_t give_up = clock_us(CLOCK_MONOTONIC) + RECONNECT_LIMIT_US;
+            close(fd);
+            fd = -1;
+            while (rc < 0 && clock_us(CLOCK_MONOTONIC) < give_up) {
+                if (fd < 0) {
+                    fd = do_connect(host, port, 1);
+                    if (fd < 0) {
+                        nanosleep(&retry_gap, NULL);
+                        continue;
+                    }
+                    reconnects++;
+                }
+                rc = is_write ? do_write(fd, h, data, (uint32_t)size)
+                              : do_read(fd, h, (uint32_t)size);
+                if (rc < 0) {
+                    close(fd);
+                    fd = -1;
+                }
+            }
+        }
         int64_t lat = clock_us(CLOCK_MONOTONIC) - t0;
 
         if (rc < 0) {
@@ -288,10 +323,14 @@ int main(int argc, char *argv[])
 
     double elapsed = (double)(clock_us(CLOCK_MONOTONIC) - t_begin) / 1e6;
     fprintf(stderr, "bench: %d ops in %.3f s = %.1f ops/sec "
-            "(mode=%s size=%d files=%d errors=%d)\n",
+            "(mode=%s size=%d files=%d errors=%d)",
             done, elapsed, elapsed > 0 ? done / elapsed : 0.0,
             mode, size, files, errors);
+    if (reconnect)
+        fprintf(stderr, " reconnects=%d", reconnects);
+    fputc('\n', stderr);
     free(fh);
-    close(fd);
+    if (fd >= 0)
+        close(fd);
     return lost ? 2 : 0;
 }
