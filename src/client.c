@@ -279,8 +279,8 @@ static int op_read(int fd, uint32_t ino, uint32_t gen, uint64_t offset,
 
     char *data = malloc(length ? length : 1);
     if (data == NULL) {
-      printf("Data is null, exiting");
-      return 1;
+        fprintf(stderr, "client: out of memory\n");
+        return 1;
     }
 
     struct octofs_resp_hdr resp;
@@ -291,10 +291,21 @@ static int op_read(int fd, uint32_t ino, uint32_t gen, uint64_t offset,
         return 1;
     }
 
-    if (resp.status == OCTOFS_OK && resp.payload_len > 0)
+    /*
+     * On success, print only the file data so the output can be piped or
+     * compared directly.  On failure there is no data, so print the same
+     * status line as the other operations (e.g. status=ESTALE for a stale
+     * handle).
+     */
+    if (resp.status != OCTOFS_OK) {
+        printf("status=%s\n", status_name(resp.status));
+        free(data);
+        return 1;
+    }
+    if (resp.payload_len > 0)
         fwrite(data, 1, resp.payload_len, stdout);
     free(data);
-    return resp.status == OCTOFS_OK ? 0 : 1;
+    return 0;
 }
 
 static int op_write(int fd, uint32_t ino, uint32_t gen, uint64_t offset,
