@@ -1,0 +1,478 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{booktabs}
+\usepackage{url}
+
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{OctoFS: A Concurrent File Server with Octopus-Inspired Fault Isolation}
+
+\author{
+\IEEEauthorblockN{Zijuan He}
+\IEEEauthorblockA{Khoury College of Computer Sciences\\
+Northeastern University\\
+he.zij@northeastern.edu}
+\and
+\IEEEauthorblockN{Tyler Grozenski}
+\IEEEauthorblockA{Khoury College of Computer Sciences\\
+Northeastern University\\
+grozenski.t@northeastern.edu}
+\and
+\IEEEauthorblockN{Xinyi Jiang}
+\IEEEauthorblockA{Khoury College of Computer Sciences\\
+Northeastern University\\
+jiang.x2@northeastern.edu}
+}
+
+\maketitle
+
+% ============================================================
+% ABSTRACT
+% ============================================================
+\begin{abstract}
+
+We present OctoFS, a concurrent file server that supports LOOKUP, READ, WRITE, STAT, and CREATE operations over an NFS-like protocol, storing files in a custom disk image format. As a research extension, we implement an octopus-inspired architecture in which a lightweight coordinator process routes requests to independent worker processes, keeps a shared duplicate reply cache, and restarts workers that crash or hang. We compare it against a traditional thread-pool baseline under identical workloads, including 150 concurrency trials totaling 18.6 million requests. When a worker is killed, the coordinator recovers in 0.96\,$\pm$\,0.33\,ms with no failed requests and no client reconnects. Under the same fault, a baseline restarted at once by a supervisor recovers in 3.31\,$\pm$\,0.34\,ms, and the client must reconnect. Isolation thus recovers about 3.4$\times$ faster, short of the order of magnitude we hypothesized, and its watchdog recovers a hung worker in about 2\,s. In normal operation the inter-process socketpair hop costs about 100\,$\mu$s per request at one client (164\,$\mu$s vs.\ 61\,$\mu$s median), and the coordinator's p99 remains 2.8--3.8$\times$ the baseline's at 16 clients. At 16 clients, the coordinator approaches baseline throughput for write and mixed workloads, largely because the baseline serves one connection per thread.
+\end{abstract}
+
+% ============================================================
+% I. INTRODUCTION
+% ============================================================
+\section{Introduction}
+
+Concurrent file servers must balance throughput, latency, and fault tolerance. The conventional approach uses a shared thread pool behind a producer/consumer bounded buffer: simple, well-understood, and efficient under normal load. However, a crash or hang in any thread can stall the entire pool, because all threads share one address space and contend on the same synchronization primitives.
+
+The octopus nervous system distributes two-thirds of its 500 million neurons across its eight arms, giving each arm autonomous sensory processing and motor control while a central brain coordinates high-level behavior. We apply this biological model to file server architecture: each worker runs as a separate process with its own request queue and local state, while a coordinator process handles connection routing, hang detection, and crash recovery via \texttt{fork()}/\texttt{SIGCHLD}.
+
+This decomposition is not new. Gray's 1985 analysis of Tandem systems~\cite{gray85} established the fail-fast module principle, and production servers such as nginx have used process-level worker isolation for decades. What remains unquantified for a small file server is the cost of this isolation when nothing is failing. Partitioning one shared queue into $N$ private queues removes a contention point but also removes work-stealing, so a worker can sit idle while another worker's queue backs up.
+
+Our research question is: \emph{Does process-level worker isolation reduce mean time to recovery under partial failure, and if so, at what cost to tail latency under normal load?}
+
+We built both architectures in C and compared them under identical workloads, with each comparison on a single VM. Our hypothesis was that isolation would cut MTTR by at least an order of magnitude at the price of a measurable p99 penalty. The penalty appeared: with one client the coordinator's p99 latency is 1.9--3.0$\times$ the baseline's. The recovery gain was smaller than predicted: a killed worker cost 0.96\,ms against 3.31\,ms for a baseline restarted with zero delay, about 3.4$\times$, although the coordinator also spared the client a reconnect. The source code, benchmark scripts, and all raw data are available in the project repository~\cite{github}.
+
+% ============================================================
+% II. RELATED WORK
+% ============================================================
+
+\section{Related Work}
+
+\subsection{Stateless Protocols and Duplicate Detection}
+
+The Network File System (NFS) introduced a stateless approach
+to remote file access, allowing clients to issue requests
+without maintaining persistent server-side session state
+~\cite{sandberg85}. However, Birrell and Nelson~\cite{birrell84}
+identified a fundamental challenge in remote procedure calls:
+when a response is lost, the client cannot determine whether
+the requested operation has already been executed.
+
+The Linux NFS duplicate reply cache~\cite{nfscache} addresses
+this ambiguity by storing recent responses and identifying
+repeated requests through transaction IDs. Inspired by this
+mechanism, OctoFS assigns a request ID to each operation and
+maintains a shared-memory duplicate reply cache (DRC).
+Unlike conventional client-driven retransmission, OctoFS
+uses this mechanism during internal worker recovery to
+avoid unnecessary re-execution of completed operations.
+
+\subsection{Fault Isolation and Recovery}
+
+Gray~\cite{gray85} established the fail-fast module principle,
+which emphasizes failure isolation, rapid detection, and
+automatic restart. The relationship between system availability,
+mean time between failures (MTBF), and mean time to recovery
+(MTTR) is expressed as
+$A = \text{MTBF}/(\text{MTBF}+\text{MTTR})$.
+This motivates our focus on reducing recovery time through
+independent worker processes.
+
+Production servers such as nginx demonstrate the benefits
+of concurrent request processing~\cite{nginx-threadpool}.
+Cloudflare's analysis of connection distribution further
+illustrates how shared and private queues influence workload
+balance and latency~\cite{cloudflare-balancing}.
+
+\subsection{Distributed File Systems}
+
+Octopus~\cite{lu17} uses remote direct memory access (RDMA)
+to provide efficient access to distributed persistent memory.
+While Octopus focuses on optimizing the data path, OctoFS
+applies distributed autonomy to the control path through
+independent worker processes and centralized coordination.
+
+Assise~\cite{anderson20} demonstrates how crash-recoverable
+persistent-memory caching can improve file system performance
+and availability. Its client-observed recovery methodology
+informs our measurement of MTTR.
+
+
+
+% ============================================================
+% III. SYSTEM DESIGN
+% ============================================================
+
+\section{System Design}
+
+\subsection{On-Disk Format and File Operations}
+
+OctoFS stores files in a single disk image consisting of
+a superblock, a block bitmap, an inode table, and data
+blocks. Each 128-byte inode contains 12 direct block
+pointers and one single-indirect pointer. Directories
+contain fixed-size 264-byte entries, and the root
+directory occupies inode~1. The filesystem supports
+LOOKUP, READ, WRITE, STAT, and CREATE, and both server
+architectures share the same implementation. Read-only
+operations use shared read locks, while operations that
+modify filesystem state require exclusive access. CREATE
+checks available storage
+before committing a new inode, reducing the risk of
+inode leaks when directory expansion fails due to
+insufficient space.
+
+\subsection{Wire Protocol}
+
+Client-server communication uses a framed binary
+protocol over TCP. Each message contains a 16-byte
+header consisting of a 64-bit request ID, a 32-bit
+operation code or response status, and a 32-bit
+payload length. The request ID is echoed in the response and supports
+duplicate detection during recovery. File handles
+contain an inode number and a generation counter.
+A mismatched generation returns \texttt{ESTALE},
+preventing access through stale file handles.
+
+\subsection{Baseline Architecture}
+
+The baseline uses a conventional thread-pool
+architecture in which multiple threads execute
+client requests within a shared address space.
+It avoids inter-process communication, but a fatal
+error in one worker thread terminates the entire
+server, dropping every client connection until the
+server is restarted.
+
+\subsection{Octopus Architecture}
+
+The octopus-inspired architecture separates request
+coordination from execution. A lightweight coordinator
+manages client connections and distributes requests
+among $N$ independent worker processes created using
+\texttt{fork()}. Requests are forwarded through Unix
+socketpairs using round-robin assignment with client
+affinity. Each worker opens its own file descriptor to
+the shared disk image. The extra hop costs communication
+time but isolates worker failures from the coordinator
+and the other workers.
+
+\subsection{Fault Detection and Worker Recovery}
+
+The coordinator monitors workers in two ways.
+\texttt{SIGCHLD} reports a worker that exits or is
+killed; the coordinator reaps every exited child with
+\texttt{waitpid()} in a loop, because \texttt{SIGCHLD}
+is not queued and several deaths can raise a single
+signal~\cite{kerrisk10}. A watchdog kills a worker whose
+oldest in-flight request has gone unanswered for 2\,s.
+It sends no heartbeat messages, so a worker that hangs
+while idle is detected only when it next receives a request.
+
+A replacement worker is spawned in the same slot,
+allowing unfinished requests to be redispatched
+without requiring clients to reconnect. A bounded
+retry policy prevents repeatedly failing requests
+from triggering unlimited worker restarts.
+Fig.~\ref{fig:crash-recovery} in the Appendix shows
+the full recovery sequence.
+
+\subsection{Duplicate Reply Cache}
+
+The shared-memory duplicate reply cache (DRC)
+preserves completed responses across worker failures.
+Before redispatching an outstanding request, the
+coordinator checks the cache; if the response is there,
+it is returned to the client without executing the
+operation again, which matters for WRITE and CREATE.
+For CREATE, a LOOKUP fallback also supports recovery
+when the requested file has already been created.
+
+\subsection{Changes from the Proposal}
+
+Our Sprint~1 proposal described workers with private
+caches that monitor each other through heartbeats,
+coordinated by a metadata manager that also handled
+file locking. Four things changed. Workers are processes
+rather than threads, because only an address-space
+boundary contains a crash~\cite{gray85}. Failure
+detection moved to the coordinator, and the watchdog on
+in-flight requests described above replaced heartbeats.
+File locking stayed in the filesystem layer and workers
+keep no private cache; instead we added the duplicate
+reply cache, because redispatching a request that already
+ran would apply a WRITE twice~\cite{sandberg85,nfscache}.
+Finally, because isolation is known to shorten
+recovery~\cite{gray85}, the research question asks how
+much it shortens recovery and at what cost.
+
+
+% ============================================================
+% IV. METHODOLOGY
+% ============================================================
+\section{Methodology}
+
+\subsection{Environment and Build}
+
+All experiments ran on two virtual machines on Apple hosts, both ARM64 with 7.7\,GiB of RAM and Ubuntu 24.04.5 LTS. VM~A (6 virtual CPUs, Linux 7.0.0-44-generic) produced the single-client, fault, and hang runs; VM~B (4 virtual CPUs, Linux 7.0.0-43-generic) produced the concurrency and integrity runs. Within every run, baseline and coordinator trials ran on the same VM. Client and server ran on the same VM and communicated over loopback TCP. The servers were built with the repository Makefile (\texttt{gcc -std=c11 -pthread} with no \texttt{-O} flag, so at \texttt{-O0}), and the benchmark client with \texttt{-O2}. The code and data in this paper are at release tag \texttt{v1.0-final} of the project repository~\cite{github}. The only server change after the first runs is the hang-injection switch of Section~\ref{sec:fault-method}, which does nothing unless \texttt{OCTOFS\_FAULT} is set.
+
+\subsection{Server Configurations}
+
+The baseline runs one acceptor thread and four worker threads (two in its fault runs). The acceptor pushes each accepted connection onto a bounded FIFO queue (capacity 256). A worker pops one connection and serves every request on it until the client disconnects, then takes the next connection from the queue.
+
+The coordinator runs four worker processes (two in the fault and hang runs). When a client connects, the coordinator pins it to the next live worker in round-robin order and forwards each of its requests over that worker's socketpair, with at most four requests in flight per worker. A watchdog checks every 100\,ms and kills a worker that has not answered a request within 2\,s. Both servers set \texttt{TCP\_NODELAY} on client sockets.
+
+\subsection{Benchmark Client and Workloads}
+
+The benchmark client (\texttt{bench\_client}) is closed-loop on one TCP connection: it sends a request, waits for the reply, and sends the next. For every operation it writes a CSV row with the start time, the round-trip latency in microseconds, and the status code. Start times use \texttt{CLOCK\_REALTIME} so they can be lined up with the fault injector's kill time; latencies use \texttt{CLOCK\_MONOTONIC}.
+
+Each trial starts a fresh server on a fresh 32\,MB image (8192 blocks of 4096~bytes). A setup client creates 64 files of 4096~bytes. Each measured client then looks up all 64 files, untimed, and issues 20\,000 timed operations of 4096~bytes at offset~0, cycling through the files (fault and hang trials run for a fixed time instead). There are three workloads: read-only, write-only, and mixed (alternating write and read). Baseline and coordinator trials are interleaved so that drift in the VM affects both.
+
+\subsection{Runs}
+
+The results come from seven runs, stored under \texttt{benchmarks/trials/}. On VM~A: the \emph{single-client run} (\texttt{bench\_20261130-122754}), with five trials per architecture and workload, 30 in total; the first \emph{fault run} (\texttt{fault\_20261130-122915}); and three runs added in Sprint~4, a baseline fault run (\texttt{fault\_base\_20261212-162428}), a coordinator fault run repeated right after it (\texttt{fault\_20261212-162444}), and a hang run (\texttt{hang\_20261212-162500}). On VM~B: the \emph{concurrency run} (\texttt{bench\_20261130-122750}), which uses 1, 2, 4, 8, and 16 clients, each on its own connection and each issuing 20\,000 operations, with five trials per configuration: 150 trials and 18.6 million requests; and the \emph{integrity run} (\texttt{integrity\_20261130-123749}), described in Section~\ref{sec:integrity}. The single-client and concurrency runs come from different VMs, and their one-client throughputs differ by 1.2--1.6$\times$ for the same server and workload. We therefore compare the two architectures only within a run.
+
+\subsection{Metrics}
+
+Throughput for a trial is the number of successful operations, summed over all clients, divided by the time from the first request's start to the last reply. We report the mean and sample standard deviation over five trials. Table~\ref{tab:latency} pools all operations from the five trials and takes nearest-rank percentiles. The concurrency results compute percentiles per trial and report their mean. No operation failed in any trial of any run.
+
+A client that waits in the server's queue during its untimed lookups shows no extra latency in its CSV. To measure that wait, we split each concurrency-trial CSV back into its per-client blocks of 20\,000 rows and take each client's first start and last completion. From these windows we compute how many clients were being served at each moment and how long each client started after the first.
+
+\subsection{Fault Injection}\label{sec:fault-method}
+
+Fault trials run one client issuing a mixed workload for 3\,s and send \texttt{SIGKILL} 1.5\,s into the run. For the coordinator, with two workers, a script (\texttt{inject\_fault.py}) reads \texttt{/proc/<pid>/stat}, finds the worker that used the most CPU time in the previous 0.5\,s, and kills it. A thread cannot be killed alone: \texttt{SIGKILL} sent to any thread, or a fatal signal such as \texttt{SIGSEGV} raised in one, ends the whole process. For the baseline, with two threads, the fault is therefore a \texttt{SIGKILL} of the server process. A supervisor loop restarts the baseline at once on the same image, and the client, started with a reconnect option, reconnects and retries the interrupted operation; its file handles stay valid because the protocol is stateless. The zero-delay restart makes the baseline's MTTR a lower bound. For both servers we define MTTR as the time from the kill to the completion of the stalled operation, which is the slower of the first two operations to complete after the kill. This follows the client-observed recovery measure used by Assise~\cite{anderson20}.
+
+The hang test runs the coordinator with \texttt{OCTOFS\_FAULT=hang\_on\_read}: the worker serving the client stops responding, but stays alive, at its first READ at least 1.5\,s after it starts. Each of five trials runs for 5\,s.
+
+Two deterministic modes test the duplicate reply cache. \texttt{OCTOFS\_FAULT=crash\_after\_write} kills the worker after \texttt{pwrite()} returns and before the reply is sent; \texttt{crash\_after\_create} does the same after a CREATE.
+
+\subsection{Reproducing the Results}
+
+\texttt{benchmarks/README.md} gives the command for each run and every parameter. \texttt{analyze.py} prints the tables for a run directory, and \texttt{make\_figures.py} draws Figs.~\ref{fig:active}--\ref{fig:fault} from the raw CSVs and the concurrency summary.
+
+\subsection{AI-Assisted Development}
+
+The team used AI tools (Claude, ChatGPT) throughout all four sprints. In the early sprints, AI served primarily as a reading companion: team members discussed papers and source code with the model, explained concepts back in their own words, and used the interaction to connect unfamiliar ideas to the system being designed. In later sprints, AI shifted toward code generation and analysis. Team members wrote function signatures and architectural outlines themselves, then had the model generate implementations for comparison. AI also produced benchmark visualization code, test harnesses, and paper drafts. During pull request reviews, AI-assisted testing uncovered issues that manual inspection had missed, including that fcntl advisory locks do not serialize threads, that SIGPIPE from a disconnecting client could terminate the server, and that the baseline never served more than four clients concurrently, a finding that changed how the paper explains the concurrency results.
+
+AI was least reliable when it lacked context about the current state of the codebase. It assumed operations existed that had not yet been written, proposed solutions that conflicted with the project's existing structure, and drifted toward topics outside the research question during literature discussions. Generated figures required manual inspection to catch overlapping labels and cut-off axes. Paper drafts exceeded the page limit and needed significant trimming. The consistent lesson across all four sprints was that AI amplifies whatever understanding the developer already has: when the team understood the system well, AI made them faster; when they did not, it produced confident output that turned out to be wrong. All AI-generated code and text was reviewed, compiled or rendered, and tested before merging. Detailed per-sprint reflections from each team member are maintained in \texttt{/docs/ai-reflections.md}.
+
+% ============================================================
+% V. RESULTS
+% ============================================================
+\section{Results}
+
+\subsection{Single-Client Throughput}\label{sec:throughput}
+
+Table~\ref{tab:throughput} shows throughput from the single-client run. The baseline completes 13\,300--15\,100 operations per second and the coordinator 5\,300--5\,600, which is 2.4--2.8$\times$ lower. In the concurrency run both servers are faster with one client (17\,900--19\,200 and 8\,500--8\,800 ops/s, Table~\ref{tab:scalability}), and the ratio is 2.0--2.2$\times$. Each coordinator request crosses a Unix socketpair to a worker process and back, while a baseline thread reads the request and replies on the same socket.
+
+\begin{table}[ht]
+\centering
+\caption{Single-client throughput (ops/s), 5 trials $\times$ 20\,000 ops.}
+\label{tab:throughput}
+\begin{tabular}{llr}
+\hline
+Architecture & Workload & Mean $\pm$ SD \\
+\hline
+Baseline     & read     & 13\,267 $\pm$ 1\,998 \\
+Baseline     & write    & 14\,886 $\pm$ 1\,436 \\
+Baseline     & mixed    & 15\,145 $\pm$ 907 \\
+Coordinator  & read     &  5\,481 $\pm$ 356 \\
+Coordinator  & write    &  5\,294 $\pm$ 538 \\
+Coordinator  & mixed    &  5\,559 $\pm$ 166 \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Single-Client Latency}
+
+Table~\ref{tab:latency} gives latency percentiles from the same run. The coordinator's median is 162--167\,$\mu$s and the baseline's 61--62\,$\mu$s: about 100\,$\mu$s more per request, or 2.6--2.7$\times$. At p99 the ratio is 1.9--3.0$\times$ (425--528\,$\mu$s against 164--278\,$\mu$s). Both servers had rare stalls above 100\,ms (147.9\,ms on a baseline read, 119.3\,ms on a coordinator write), so the maximum does not separate the two designs.
+
+\begin{table}[ht]
+\centering
+\caption{Single-client latency percentiles ($\mu$s), pooled across 5 trials.}
+\label{tab:latency}
+\begin{tabular}{llrrrr}
+\hline
+Arch.       & Mode  & p50 & p95 & p99 & Max \\
+\hline
+Baseline    & read  &  62 & 120 &  278 & 147\,913 \\
+Baseline    & write &  62 & 104 &  171 &   5\,957 \\
+Baseline    & mixed &  61 &  99 &  164 &   1\,748 \\
+Coordinator & read  & 162 & 272 &  528 &   7\,263 \\
+Coordinator & write & 167 & 278 &  512 & 119\,274 \\
+Coordinator & mixed & 164 & 253 &  425 &  17\,318 \\
+\hline
+\end{tabular}
+\end{table}
+
+\subsection{Concurrent Clients}\label{sec:concurrency}
+
+Table~\ref{tab:scalability} and Fig.~\ref{fig:concurrent-performance} show how the servers respond as clients are added. Coordinator throughput rises at every step, from 8\,500--8\,800 ops/s with one client to 93\,000--130\,000 with sixteen, while its per-trial median latency stays between 94 and 140\,$\mu$s. Added clients keep the four workers busier without slowing each request.
+
+\begin{table}[ht]
+\centering
+\caption{Concurrent throughput (thousands of ops/s),
+mean of five trials. Standard deviations are shown as
+error bars in Fig.~\ref{fig:concurrent-performance} and
+listed in the repository's concurrency summary.}
+\label{tab:scalability}
+\begin{tabular}{llrrrrr}
+\toprule
+Arch. & Mode & 1 & 2 & 4 & 8 & 16 \\
+\midrule
+Base & Read  & 19.2 & 24.6 & 418.1 & 282.6 & 151.4 \\
+Base & Write & 18.4 & 25.3 & 344.1 & 244.5 & 128.4 \\
+Base & Mixed & 17.9 & 26.2 & 371.8 & 203.3 & 123.2 \\
+Coord & Read  & 8.6 & 13.7 & 30.3 & 70.6 & 92.9 \\
+Coord & Write & 8.5 & 14.0 & 29.1 & 67.9 & 130.2 \\
+Coord & Mixed & 8.8 & 14.1 & 29.3 & 69.1 & 115.8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The baseline's throughput rises from 17\,900--19\,200 ops/s with one client to 344\,000--418\,000 with four, then falls to 203\,000--283\,000 with eight and 123\,000--151\,000 with sixteen. Its median latency per request drops from 52--55\,$\mu$s with one client and 80--81\,$\mu$s with two to 9--10\,$\mu$s with four, and stays at 9--11\,$\mu$s with eight and sixteen. Requests are just as fast at 16 clients as at 4, yet throughput is less than half.
+
+The per-client windows explain the drop. In every baseline trial with 8 or 16 clients, no more than four clients were being served at any moment (Fig.~\ref{fig:active}). The rest waited in the connection queue until a worker thread finished an entire client. With 8 clients the median client started 92\,ms after the first (maximum 245\,ms); with 16 clients the median was 370\,ms and the maximum 2.3\,s. The coordinator served all 16 clients together, and no client started more than 16\,ms after the first. Because these waits fall in the untimed lookups, the baseline's latency percentiles do not include them. Throughput falls because the measured interval spans the hand-over from one group of clients to the next, when some threads sit idle: on average only 2.4--4.0 clients were active over a baseline trial with 8 or 16 clients.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{active_clients.pdf}
+\caption{Clients being served over time in one 16-client write trial. Each baseline thread serves one connection to completion, so twelve clients wait. Every 8- and 16-client baseline trial peaked at four.}
+\label{fig:active}
+\end{figure}
+
+At 16 clients the coordinator's write throughput (130.2K ops/s) is slightly above the baseline's (128.4K), its mixed throughput is close (115.8K against 123.2K), and the baseline still leads on reads (151.4K against 92.9K). The baseline's per-request p99 is lower than the coordinator's at every client count; at 16 clients it is 101--140\,$\mu$s against 349--389\,$\mu$s.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{concurrency.pdf}
+\caption{Throughput (top) and per-trial p99 latency (bottom) for the baseline and coordinator with 1, 2, 4, 8, and 16 concurrent clients. Points are means over five trials; error bars show one standard deviation.}
+\label{fig:concurrent-performance}
+\end{figure*}
+
+\subsection{Concurrent Write Integrity}\label{sec:integrity}
+
+We tested both servers with 1, 2, 4, 8, and 16 clients writing distinct byte patterns, to separate files and to shared files. All ten configurations passed: 12\,400 writes, each followed by an immediate read check, and 72 final read checks. No corrupted data was found.
+
+\subsection{Recovery After a Crash}
+
+Table~\ref{tab:mttr} summarizes recovery when the process serving the client is killed mid-run. In the first coordinator run the MTTR was 0.83\,$\pm$\,0.38\,ms. In each trial the coordinator logged one crash, one respawn into the same slot, and one redispatched request, and the stalled operation took 763--1\,022\,$\mu$s, 4.7--6.1$\times$ the trial's median latency.
+
+\begin{table}[ht]
+\centering
+\caption{MTTR under SIGKILL: mixed workload, one client, two workers or threads, five trials per row, all on VM~A. No operation failed in any trial.}
+\label{tab:mttr}
+\begin{tabular}{llrr}
+\hline
+Server & Run & MTTR (ms) & Range (ms) \\
+\hline
+Coordinator & Nov 30 & 0.83 $\pm$ 0.38 & 0.18--1.18 \\
+Coordinator & Dec 12 & 0.96 $\pm$ 0.33 & 0.72--1.53 \\
+Baseline    & Dec 12 & 3.31 $\pm$ 0.34 & 3.09--3.91 \\
+\hline
+\end{tabular}
+\end{table}
+
+In the first run, the effect on the client lasted longer than the stalled request (Fig.~\ref{fig:fault} in the Appendix). In each 5\,ms window during the first 15\,ms after the kill, median latency was 1.4--2.4$\times$ the pre-kill median. By 50\,ms after the kill it was back within 5\% of the pre-kill median in every trial. We did not investigate the cause.
+
+The baseline run and the repeated coordinator run were collected one after the other on the same VM. The baseline recovered in 3.31\,$\pm$\,0.34\,ms and the coordinator in 0.96\,$\pm$\,0.33\,ms, about 3.4$\times$ faster, and the two ranges do not overlap. Neither lost an operation, but each baseline trial needed one server restart and one client reconnect, while each coordinator trial redispatched one request and the client never had to reconnect.
+
+In the \texttt{crash\_after\_write} test, the first successful WRITE kills its worker after \texttt{pwrite()} returns and before the reply is sent. The coordinator found the completed reply in the shared-memory duplicate reply cache (one cache hit, no redispatch) and returned it to the client, and a following READ of the file returned the written data. In the \texttt{crash\_after\_create} test, the coordinator recovered the unacknowledged CREATE through the LOOKUP fallback, and the file was created once.
+
+\subsection{Recovery From a Hung Worker}
+
+In all five hang trials the watchdog killed the hung worker 2029--2065\,ms after its oldest request was sent, and the coordinator redispatched that request to the respawned worker. No operation failed; the client's slowest operation took 2033--2069\,ms.
+
+% ============================================================
+% VI. DISCUSSION
+% ============================================================
+\section{Discussion}
+
+For the failures we tested, isolation turned a server-ending crash into a delay of about one millisecond. When a worker was killed, the client saw one request take at most 1.5\,ms, then, in the first fault run, about 50\,ms of slower requests, and no errors or reconnects. This is the behavior Gray's fail-fast principle predicts~\cite{gray85}: the process boundary turns a crash into a \texttt{SIGCHLD} that the coordinator can act on immediately. The baseline also recovered without failed requests, but only because a supervisor restarted it with zero delay and the client could reconnect and retry. Even so it took 3.4$\times$ longer, and every connected client would have to reconnect, whereas a worker crash touches only the clients pinned to that worker. The 3.4$\times$ gap falls short of the order of magnitude we hypothesized. The baseline figure is a lower bound, and a process manager that delays restarts would widen the gap. Hang recovery took about 2\,s, two thousand times the crash MTTR, because the 2\,s watchdog timeout bounds it from below; a shorter timeout would recover sooner but risks killing workers that are merely slow. The coordinator itself is a single point of failure, and killing it would drop every client just as a baseline crash does.
+
+The cost in normal operation is a fixed amount per request, about 100\,$\mu$s at one client. Per-request percentiles do not count the time a baseline client spends waiting to be served: with more clients than threads, a baseline client waited a median of 370\,ms and up to 2.3\,s for its first reply, while no coordinator client waited more than 16\,ms. Per-request percentiles favor the baseline, and the time each client waits for service favors the coordinator.
+
+That waiting comes from how our baseline dispatches work, which is a weakness in our comparison. Its queue holds connections, so a thread belongs to one client until that client leaves. A thread pool that queued individual requests, or multiplexed connections with \texttt{epoll}, would serve all 16 clients. The coordinator's higher write throughput at 16 clients therefore shows that our baseline caps concurrent clients at its thread count. It does not show that process isolation scales better than threads. A fair comparison above four clients needs a request-level baseline.
+
+We cannot yet explain why the baseline's median latency fell from 52--81\,$\mu$s with one or two clients to 9--10\,$\mu$s with four, while the coordinator's changed little. One untested hypothesis is the cost of waking idle virtual CPUs: with four busy clients the four CPUs of VM~B rarely go idle. If so, part of the single-client gap is a VM wake-up cost paid at each of the coordinator's extra hand-offs.
+
+\textbf{Limitations.} Each run used one VM with client and server on loopback TCP, so the socketpair stands in for what would be a network hop in a distributed deployment. The runs come from two VMs with 6 and 4 virtual CPUs, so absolute numbers differ between runs. The working set of 64 files of 4\,KB fits in the page cache, so the benchmarks measure protocol and dispatch overhead rather than disk I/O. The servers were built without optimization, and each configuration has only five trials. The fault tests use one client, so the effect of a crash on many clients is inferred from the design, not measured.
+
+To answer the research question: process isolation cut crash recovery to about 1 ms on average with no failed requests or reconnects, 3.4× faster than a baseline restarted with zero delay but short of the order of magnitude we hypothesized. It raised per-request p99 latency by 1.9--3.0$\times$ with one client and 2.8--3.8$\times$ with sixteen. The throughput crossover at 16 clients comes from our baseline's per-connection dispatch, and we do not count it as a benefit of isolation.
+
+% ============================================================
+% VII. CONCLUSION
+% ============================================================
+\section{Conclusion}
+
+We built OctoFS, a concurrent file server in two variants: a thread-pool baseline and a coordinator-worker architecture inspired by the distributed nervous system of the octopus. Process-level isolation recovered from a worker crash in about 1\,ms on average with no failed operations or reconnects, about 3.4$\times$ faster than an immediately restarted baseline, and recovered a hung worker in about 2\,s, at a cost of about 100\,$\mu$s per request at low concurrency. The duplicate reply cache supports correct recovery in the tested post-operation crash scenarios.
+
+If we had another sprint, we would first build a request-level baseline, a thread pool that queues requests or an \texttt{epoll} server, so that the comparison above four clients measures isolation rather than dispatch, and measure crash recovery with many clients and with a realistic restart delay. We would then add work-stealing between worker queues to reduce the tail latency penalty under uneven load, and place workers on a different machine from the coordinator to measure the architecture when the isolation boundary is a network link rather than a socketpair.
+
+% ============================================================
+% REFERENCES
+% ============================================================
+
+\begin{thebibliography}{00}
+
+\bibitem{sandberg85} R.~Sandberg, D.~Goldberg, S.~Kleiman, D.~Walsh, and B.~Lyon, ``Design and Implementation of the Sun Network Filesystem,'' in \emph{Proc. Summer 1985 USENIX Conf.}, Portland, OR, June 1985, pp.~119--130.
+
+\bibitem{birrell84} A.~D.~Birrell and B.~J.~Nelson, ``Implementing Remote Procedure Calls,'' \emph{ACM Trans. Comput. Syst.}, vol.~2, no.~1, pp.~39--59, Feb. 1984.
+
+\bibitem{gray85} J.~Gray, ``Why Do Computers Stop and What Can Be Done About It?'' Tandem Computers, Tech. Rep. 85.7, June 1985.
+
+\bibitem{lu17} Y.~Lu, J.~Shu, Y.~Chen, and T.~Li, ``Octopus: an RDMA-enabled Distributed Persistent Memory File System,'' in \emph{Proc. USENIX ATC~'17}, July 2017, pp.~773--785.
+
+\bibitem{anderson20} T.~E.~Anderson \emph{et al.}, ``Assise: Performance and Availability via Client-local NVM in a Distributed File System,'' in \emph{Proc. OSDI~'20}, Nov. 2020, pp.~1011--1027.
+
+\bibitem{kerrisk10} M.~Kerrisk, \emph{The Linux Programming Interface}. No Starch Press, 2010, ch.~24--26, 60.
+
+\bibitem{cloudflare-balancing} M.~Majkowski, ``Why does one NGINX worker take all the load?'' Cloudflare Blog, Oct. 2017.
+
+\bibitem{nginx-threadpool} V.~Bartenev, ``Thread Pools in NGINX Boost Performance 9x!'' NGINX Blog, June 2015.
+
+\bibitem{nfscache} ``nfsd\_cache\_lookup() in fs/nfsd/nfscache.c,'' Linux kernel source code.
+
+\bibitem{github} Z.~He, T.~Grozenski, and X.~Jiang, ``OctoFS source code and benchmark data,'' 2026. [Online]. Available: \url{https://github.com/Zia8He/cs5600-project}
+
+\end{thebibliography}
+
+\clearpage
+
+\section*{Appendix}
+
+\begin{figure}[!h]
+\centering
+\includegraphics[width=\columnwidth]{fault_timeline.pdf}
+\caption{Client latency around the worker kill, five fault trials of the first coordinator run aligned on the kill time. Large markers: stalled operations used for MTTR.}
+\label{fig:fault}
+\end{figure}
+
+\begin{figure}[!h]
+\centering
+\includegraphics[width=0.85\columnwidth]{uml_worker_crash_recovery.png}
+\caption{Worker crash recovery sequence. The coordinator
+detects the crash, consults the duplicate reply cache,
+respawns the worker, and redispatches unfinished requests.}
+\label{fig:crash-recovery}
+\end{figure}
+
+\end{document}
