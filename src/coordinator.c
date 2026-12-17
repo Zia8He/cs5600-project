@@ -29,7 +29,7 @@
 #define MAX_PENDING       1024  /* requests held by the coordinator     */
 #define WORKER_WINDOW     4     /* requests in flight per worker        */
 #define DRC_SLOTS         16    /* cache entries per worker (>= window) */
-#define HANG_TIMEOUT_MS   2000
+#define HANG_TIMEOUT_MS   2000  /* default; OCTOFS_HANG_TIMEOUT_MS overrides */
 #define POLL_TICK_MS      100
 #define RAPID_EXIT_MS     2000  /* exit sooner than this = rapid exit   */
 #define MAX_RAPID_EXITS   5     /* stop respawning after this many      */
@@ -122,6 +122,7 @@ static int listen_fd = -1;
 static uint64_t next_tag = 1;
 static int rr_next;
 static int64_t t0_ms;
+static int64_t hang_timeout_ms = HANG_TIMEOUT_MS;
 
 static struct {
     unsigned long long requests, crashes, respawns, cache_hits,
@@ -795,7 +796,7 @@ static void watchdog(void)
         for (int ri = w->head; ri >= 0; ri = reqs[ri].next)
             if (reqs[ri].sent && reqs[ri].sent_ms < oldest)
                 oldest = reqs[ri].sent_ms;
-        if (now - oldest > HANG_TIMEOUT_MS) {
+        if (now - oldest > hang_timeout_ms) {
             logmsg("worker %d (pid %d) made no progress for %lld ms, "
                    "killing it", wi, w->pid, (long long)(now - oldest));
             w->killed = 1;
@@ -871,6 +872,19 @@ int octofs_coordinator_run(const char *img_path, uint16_t port,
     t0_ms = now_ms();
     image_path = img_path;
     nworkers = num_workers;
+
+    /* Demo knob: a longer watchdog leaves time to kill a hung worker
+     * by hand (with OCTOFS_FAULT=hang_on_read). */
+    const char *ht = getenv("OCTOFS_HANG_TIMEOUT_MS");
+    if (ht) {
+        char *end;
+        long long v = strtoll(ht, &end, 10);
+        if (end == ht || *end != '\0' || v < 1) {
+            fprintf(stderr, "coordinator: bad OCTOFS_HANG_TIMEOUT_MS\n");
+            return -1;
+        }
+        hang_timeout_ms = v;
+    }
 
     /* Fail fast instead of letting every worker crash-loop. */
     int probe = open(img_path, O_RDWR);
@@ -981,8 +995,20 @@ int octofs_coordinator_run(const char *img_path, uint16_t port,
             kind[n] = K_WORKER; idx[n] = i; n++;
         }
 
+#ifdef __linux__
         struct timespec tick = { 0, POLL_TICK_MS * 1000000L };
         int ready = ppoll(pfd, (nfds_t)n, &tick, &wait_mask);
+#else
+        /* No ppoll() on macOS/BSD: unblock, poll, re-block. A signal that
+         * lands between the unblock and poll() just sets its flag and is
+         * handled after at most one POLL_TICK_MS, so the race is bounded. */
+        sigset_t saved;
+        sigprocmask(SIG_SETMASK, &wait_mask, &saved);
+        int ready = poll(pfd, (nfds_t)n, POLL_TICK_MS);
+        int poll_errno = errno;
+        sigprocmask(SIG_SETMASK, &saved, NULL);
+        errno = poll_errno;
+#endif
         if (ready < 0 && errno != EINTR) {
             perror("ppoll");
             break;
